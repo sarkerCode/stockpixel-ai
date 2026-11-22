@@ -16,7 +16,7 @@ Last Updated: 2026-11-22
 
 ## 2. Current Development Phase
 
-**Phase 02: Image Management (COMPLETED) ➔ Ready for Phase 03: AI Engine Integration**
+**Phase 03: AI Engine Integration (COMPLETED) ➔ Ready for Phase 04: Batch Processing & Multi-Format Export**
 
 ---
 
@@ -27,8 +27,8 @@ Last Updated: 2026-11-22
 | **Phase 00** | Project Inspection, Environment Setup & Planning | **Completed** | 2026-11-22 |
 | **Phase 01** | UI Foundation (PySide6 Main Window, Central Styling) | **Completed** | 2026-11-22 |
 | **Phase 02** | Image Management (Queue, Validation, Drag & Drop) | **Completed** | 2026-11-22 |
-| **Phase 03** | AI Engine Integration (Waifu2x ONNX, CPU Inference, Tiling) | **Next Up** | - |
-| **Phase 04** | Batch Processing & Multi-Format Export (JPG, PNG) | Pending | - |
+| **Phase 03** | AI Engine Integration (Waifu2x ONNX, CPU Inference, Tiling) | **Completed** | 2026-11-22 |
+| **Phase 04** | Batch Processing & Multi-Format Export (JPG, PNG) | **Next Up** | - |
 | **Phase 05** | Line Art Quality, Contrast & Artifact Optimization | Pending | - |
 | **Phase 06** | True Vector EPS Converter (Potrace Integration) | Pending | - |
 | **Phase 07** | Windows Packaging (PyInstaller standalone EXE) & Testing | Pending | - |
@@ -64,14 +64,35 @@ Last Updated: 2026-11-22
 - [x] Integrated directory scanning (`add_directory`) with recursive option.
 - [x] Connected UI signals: file selection dialog, directory chooser, drag-and-drop table, selection removal, and queue clear.
 
+### Phase 03: AI Engine Integration
+- [x] Verified, acquired, and documented Waifu2x CUnet ONNX models (`scale2x.onnx` and `noise1_scale2x.onnx`) under MIT license.
+- [x] Created `stockpixel/engine/models/README.md` documenting model architecture, dimensions, receptive field, and license.
+- [x] Implemented `OnnxEngine` (`stockpixel/engine/onnx_engine.py`) with pure CPU execution (`CPUExecutionProvider`) and multi-threaded intra-operator scaling.
+- [x] Built `image_utils.py` for metadata preservation, RGBA alpha-channel isolation, and tensor transformations.
+- [x] Built `Waifu2xUpscaler` (`stockpixel/engine/waifu2x.py`):
+  - 2x and 4x upscaling passes (`2x -> 2x = 4x`).
+  - Tile-based execution with 2D linear blending window across overlapping borders to completely prevent seam artifacts.
+  - Per-tile progress callbacks and prompt cancellation support.
+  - Rigorous memory reclamation (`del` intermediate arrays + `gc.collect()`).
+- [x] Performed CPU benchmarks on target hardware:
+  - Input: 500 × 500 line art ➔ Output: 1000 × 1000 upscaled raster.
+  - Peak Memory: 49.85 MB (strictly under 2 GB limit).
+  - Post-run Memory: 1.18 MB.
+
 ---
 
 ## 5. Automated Test Suite Results
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -v`  
-Result: **13 passed in 0.50s**
+Result: **19 passed in 5.20s**
 
+- `tests/test_onnx_engine.py::test_onnx_engine_load` ➔ **PASSED**
+- `tests/test_onnx_engine.py::test_image_utils_roundtrip` ➔ **PASSED**
+- `tests/test_onnx_engine.py::test_waifu2x_2x_upscale` ➔ **PASSED**
+- `tests/test_onnx_engine.py::test_waifu2x_tiled_upscale` ➔ **PASSED**
+- `tests/test_onnx_engine.py::test_waifu2x_4x_upscale` ➔ **PASSED**
+- `tests/test_onnx_engine.py::test_waifu2x_cancellation` ➔ **PASSED**
 - `tests/test_queue_manager.py::test_add_valid_images` ➔ **PASSED**
 - `tests/test_queue_manager.py::test_deduplication` ➔ **PASSED**
 - `tests/test_queue_manager.py::test_reject_unsupported_extension` ➔ **PASSED**
@@ -117,53 +138,31 @@ StockPixel-AI/
 │   │   ├── __init__.py
 │   │   └── queue_manager.py
 │   ├── engine/
+│   │   ├── __init__.py
+│   │   ├── image_utils.py
+│   │   ├── onnx_engine.py
+│   │   ├── waifu2x.py
 │   │   └── models/
+│   │       ├── README.md
+│   │       ├── scale2x.onnx
+│   │       └── noise1_scale2x.onnx
 │   └── utils/
 │       ├── __init__.py
 │       └── logger.py
 └── tests/
     ├── __init__.py
     ├── conftest.py
+    ├── test_onnx_engine.py
     ├── test_queue_manager.py
     └── test_ui_components.py
 ```
 
 ---
 
-## 7. Installed Dependencies & Tools
+## 7. Next Development Task
 
-- **Python Version**: 3.11.9 (64-bit)
-- **Virtual Environment**: `.venv`
-- **Key Packages**:
-  - `PySide6` 6.8.3
-  - `Pillow` 11.1.0
-  - `opencv-python-headless` 4.14.0.94
-  - `numpy` 2.0.2
-  - `onnxruntime` 1.19.2 (CPU execution provider)
-  - `pytest` 9.2.0 & `pytest-qt` 4.5.0
-  - `pyinstaller` 6.22.3
-- **VS Code Extensions**:
-  - `ms-python.python`
-  - `ms-python.debugpy`
-  - `ms-python.vscode-pylance`
-  - `ms-python.vscode-python-envs`
-
----
-
-## 8. Important Technical Decisions
-
-1. **CPU-Only Execution**: Zero CUDA / NVIDIA requirement. ONNX Runtime CPU is bundled and tuned to run within the 8 GB RAM and dual-core i5 hardware limits.
-2. **Memory Safety**: `QueueManager` uses lightweight Pillow metadata extraction without loading uncompressed full-res pixel arrays into RAM during queue population.
-3. **Decoupled Architecture**: Modular components communicating through Qt signals and slots; UI, business logic, and image utilities maintain strict separation.
-4. **Automated Headless Testing**: Configured `pytest` with `QT_QPA_PLATFORM=offscreen` to allow fast CI/local test runs without spawning physical desktop windows.
-
----
-
-## 9. Next Development Task
-
-**Phase 03: AI Engine Integration**
-- Integrate pretrained Waifu2x Line Art ONNX model.
-- Implement ONNX Runtime CPU inference wrapper (`stockpixel/engine/onnx_engine.py`).
-- Implement tile-based processing with overlap blending to preserve memory (`stockpixel/engine/waifu2x.py`).
-- Support 2x and 4x upscaling passes.
-- Test and benchmark inference on CPU with sample line art.
+**Phase 04: Batch Processing & Multi-Format Export**
+- Build background worker (`stockpixel/core/worker.py`) using `QThread` to run processing off the main UI thread.
+- Implement sequential batch processing with cancellation, error recovery, and per-item progress signals.
+- Implement file exporter (`stockpixel/core/exporter.py`) with safe output naming (`_upscaled.jpg`, `_upscaled.png`), metadata preservation, and conflict avoidance.
+- Connect Start/Stop controls in UI to the background batch worker.
