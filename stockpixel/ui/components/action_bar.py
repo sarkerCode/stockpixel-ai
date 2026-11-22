@@ -12,6 +12,7 @@ class ActionBarWidget(QWidget):
     add_folder_clicked = Signal()
     remove_selected_clicked = Signal()
     clear_queue_clicked = Signal()
+    preview_clicked = Signal()
     start_clicked = Signal()
     stop_clicked = Signal()
 
@@ -41,6 +42,12 @@ class ActionBarWidget(QWidget):
         self.btn_clear.clicked.connect(self.clear_queue_clicked.emit)
         layout.addWidget(self.btn_clear)
 
+        self.btn_preview = QPushButton("👁️ Preview", self)
+        self.btn_preview.setEnabled(False)
+        self.btn_preview.setToolTip("Open Before / After comparison & Microstock Quality report for selected image.")
+        self.btn_preview.clicked.connect(self.preview_clicked.emit)
+        layout.addWidget(self.btn_preview)
+
         layout.addStretch()
 
         # Lifecycle Execution Buttons (Right side)
@@ -62,5 +69,10 @@ class ActionBarWidget(QWidget):
         self.btn_add_folder.setEnabled(not is_processing)
         self.btn_remove.setEnabled(not is_processing)
         self.btn_clear.setEnabled(not is_processing)
+        self.btn_preview.setEnabled(not is_processing)
         self.btn_start.setEnabled(not is_processing)
         self.btn_stop.setEnabled(is_processing)
+
+    def set_preview_enabled(self, enabled: bool):
+        """Controls whether the Preview button is interactive."""
+        self.btn_preview.setEnabled(enabled)

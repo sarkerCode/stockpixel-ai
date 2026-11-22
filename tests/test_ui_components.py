@@ -69,9 +69,11 @@ def test_settings_panel_defaults(qapp):
     panel = SettingsPanel()
     settings = panel.get_settings()
 
-    assert settings["model"] == "waifu2x_lineart"
+    assert settings["mode"] == "Line Art"
     assert settings["scale"] == DEFAULT_UPSCALE_FACTOR
     assert settings["format"] == DEFAULT_OUTPUT_FORMAT
+    assert settings["clean_background"] is True
+    assert settings["denoise"] is True
     assert settings["output_dir"] is not None
 
 

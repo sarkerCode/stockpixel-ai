@@ -8,12 +8,17 @@ from PIL import Image
 
 from stockpixel.config import (
     DEFAULT_JPEG_QUALITY,
+    DEFAULT_PROCESSING_MODE,
     DEFAULT_TILE_PAD,
     DEFAULT_TILE_SIZE,
+    MODE_ILLUSTRATION,
+    MODE_LINE_ART,
+    MODE_SILHOUETTE,
 )
 from stockpixel.core.exporter import ImageExporter
 from stockpixel.core.queue_manager import ImageItem
 from stockpixel.engine.image_utils import load_image
+from stockpixel.engine.post_process import apply_mode_post_processing
 from stockpixel.engine.waifu2x import Waifu2xUpscaler
 from stockpixel.utils.logger import logger
 
@@ -40,7 +45,9 @@ class BatchWorker(QThread):
         scale_factor: int = 2,
         output_format: str = "PNG",
         output_dir: Optional[Path] = None,
-        model_name: str = "scale2x",
+        mode: str = DEFAULT_PROCESSING_MODE,
+        model_name: Optional[str] = None,
+        clean_background: bool = True,
         tile_size: int = DEFAULT_TILE_SIZE,
         tile_overlap: int = DEFAULT_TILE_PAD,
         jpeg_quality: int = DEFAULT_JPEG_QUALITY,
@@ -53,7 +60,9 @@ class BatchWorker(QThread):
             scale_factor: Multiplier (2 or 4).
             output_format: Destination format ('JPG', 'PNG', 'JPG + PNG').
             output_dir: Destination folder path.
-            model_name: ONNX model name ('scale2x' or 'noise1_scale2x').
+            mode: Processing mode ('Line Art', 'Silhouette', 'Illustration').
+            model_name: Optional override for ONNX model name.
+            clean_background: Whether to apply background purification.
             tile_size: Tile dimension for CPU inference.
             tile_overlap: Tile overlap border.
             jpeg_quality: Quality for JPEG compression (1-100).
@@ -64,7 +73,17 @@ class BatchWorker(QThread):
         self.scale_factor = scale_factor
         self.output_format = output_format
         self.output_dir = Path(output_dir) if output_dir else Path.cwd()
-        self.model_name = model_name
+        self.mode = mode
+        self.clean_background = clean_background
+
+        if not model_name:
+            if mode == MODE_ILLUSTRATION:
+                self.model_name = "scale2x"
+            else:
+                self.model_name = "noise1_scale2x"
+        else:
+            self.model_name = model_name
+
         self.tile_size = tile_size
         self.tile_overlap = tile_overlap
         self.jpeg_quality = jpeg_quality
@@ -148,12 +167,19 @@ class BatchWorker(QThread):
                         is_cancelled=self.is_cancelled,
                     )
 
-                    # Check for cancellation before exporting
+                    # Check for cancellation before post-processing / exporting
                     if self.is_cancelled():
                         item.status = "Cancelled"
                         break
 
-                    # 4. Export to disk
+                    # 4. Mode-specific optimization (Silhouette, Line Art, Illustration)
+                    upscaled = apply_mode_post_processing(
+                        image=upscaled,
+                        mode=self.mode,
+                        clean_background=self.clean_background,
+                    )
+
+                    # 5. Export to disk
                     saved_paths = ImageExporter.export_image(
                         image=upscaled,
                         original_path=item.path,

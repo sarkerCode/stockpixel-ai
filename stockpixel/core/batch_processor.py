@@ -8,6 +8,7 @@ from stockpixel.config import (
     DEFAULT_JPEG_QUALITY,
     DEFAULT_OUTPUT_DIR,
     DEFAULT_OUTPUT_FORMAT,
+    DEFAULT_PROCESSING_MODE,
     DEFAULT_TILE_PAD,
     DEFAULT_TILE_SIZE,
     DEFAULT_UPSCALE_FACTOR,
@@ -23,7 +24,9 @@ class BatchConfig:
     scale_factor: int = DEFAULT_UPSCALE_FACTOR
     output_format: str = DEFAULT_OUTPUT_FORMAT
     output_dir: Path = DEFAULT_OUTPUT_DIR
-    model_name: str = "scale2x"
+    mode: str = DEFAULT_PROCESSING_MODE
+    model_name: Optional[str] = None
+    clean_background: bool = True
     tile_size: int = DEFAULT_TILE_SIZE
     tile_overlap: int = DEFAULT_TILE_PAD
     jpeg_quality: int = DEFAULT_JPEG_QUALITY
@@ -58,7 +61,9 @@ class BatchProcessor:
             scale_factor=cfg.scale_factor,
             output_format=cfg.output_format,
             output_dir=cfg.output_dir,
+            mode=cfg.mode,
             model_name=cfg.model_name,
+            clean_background=cfg.clean_background,
             tile_size=cfg.tile_size,
             tile_overlap=cfg.tile_overlap,
             jpeg_quality=cfg.jpeg_quality,

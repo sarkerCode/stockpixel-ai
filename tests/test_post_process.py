@@ -1,0 +1,136 @@
+"""Unit tests for line art, silhouette, and illustration post-processing algorithms."""
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+from stockpixel.engine.post_process import (
+    apply_mode_post_processing,
+    detect_background_polarity,
+    optimize_illustration,
+    optimize_line_art,
+    optimize_silhouette,
+)
+
+
+@pytest.fixture
+def sample_silhouette_black_on_white() -> Image.Image:
+    """Creates a black silhouette circle on an off-white hazy background."""
+    img = Image.new("RGB", (100, 100), (248, 248, 248))  # Off-white haze
+    draw = ImageDraw.Draw(img)
+    # Circle with interior value ~20 (near black)
+    draw.ellipse([25, 25, 75, 75], fill=(20, 20, 20))
+    return img
+
+
+@pytest.fixture
+def sample_silhouette_white_on_black() -> Image.Image:
+    """Creates a white silhouette circle on a near-black background."""
+    img = Image.new("RGB", (100, 100), (8, 8, 8))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse([25, 25, 75, 75], fill=(235, 235, 235))
+    return img
+
+
+def test_detect_background_polarity(
+    sample_silhouette_black_on_white: Image.Image,
+    sample_silhouette_white_on_black: Image.Image,
+):
+    """Tests correct detection of light vs dark background polarity."""
+    arr_light = np.array(sample_silhouette_black_on_white)
+    assert detect_background_polarity(arr_light) is True
+
+    arr_dark = np.array(sample_silhouette_white_on_black)
+    assert detect_background_polarity(arr_dark) is False
+
+
+def test_optimize_silhouette_black_on_white(sample_silhouette_black_on_white: Image.Image):
+    """Tests silhouette optimization: background clamped to 255, interior deepened to 0."""
+    result = optimize_silhouette(sample_silhouette_black_on_white, clean_background=True)
+    res_arr = np.array(result)
+
+    # 1. Background (corner) must be pure white 255
+    assert (res_arr[0, 0] == [255, 255, 255]).all()
+    assert (res_arr[99, 99] == [255, 255, 255]).all()
+
+    # 2. Interior of the circle (center 50, 50) must be pure solid black 0
+    assert (res_arr[50, 50] == [0, 0, 0]).all()
+
+
+def test_optimize_silhouette_white_on_black(sample_silhouette_white_on_black: Image.Image):
+    """Tests white silhouette on dark background: background clamped to 0, interior to 255."""
+    result = optimize_silhouette(sample_silhouette_white_on_black, clean_background=True)
+    res_arr = np.array(result)
+
+    # 1. Background (corner) must be pure black 0
+    assert (res_arr[0, 0] == [0, 0, 0]).all()
+
+    # 2. Interior of circle (center 50, 50) must be pure white 255
+    assert (res_arr[50, 50] == [255, 255, 255]).all()
+
+
+def test_optimize_silhouette_rgba():
+    """Tests that silhouette optimization preserves RGBA transparency channel."""
+    rgba = Image.new("RGBA", (80, 80), (250, 250, 250, 255))
+    draw = ImageDraw.Draw(rgba)
+    draw.rectangle([20, 20, 60, 60], fill=(15, 15, 15, 255))
+    # Outer transparent band
+    draw.rectangle([0, 0, 10, 10], fill=(0, 0, 0, 0))
+
+    result = optimize_silhouette(rgba, clean_background=True)
+    assert result.mode == "RGBA"
+
+    arr = np.array(result)
+    # Check transparent pixel preserved alpha
+    assert arr[5, 5, 3] == 0
+
+    # Check solid silhouette interior is pure black
+    assert (arr[40, 40, :3] == [0, 0, 0]).all()
+    assert arr[40, 40, 3] == 255
+
+
+def test_optimize_line_art():
+    """Tests line art stroke deepening and background cleaning."""
+    img = Image.new("RGB", (60, 60), (247, 247, 247))
+    draw = ImageDraw.Draw(img)
+    # Dark gray line
+    draw.line([(10, 10), (50, 50)], fill=(35, 35, 35), width=2)
+
+    result = optimize_line_art(img, clean_background=True)
+    arr = np.array(result)
+
+    # Background is pure 255
+    assert (arr[0, 0] == [255, 255, 255]).all()
+
+    # Line stroke is pure 0
+    assert (arr[30, 30] == [0, 0, 0]).all()
+
+
+def test_optimize_illustration_conservative():
+    """Tests that illustration mode protects delicate midtones and hatched lines."""
+    img = Image.new("RGB", (60, 60), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    # Midtone hatching stroke (value 70)
+    draw.line([(10, 10), (50, 50)], fill=(70, 70, 70), width=1)
+
+    result = optimize_illustration(img)
+    arr = np.array(result)
+
+    # Value 70 should NOT be crushed to 0 in illustration mode (dark_threshold is 25)
+    assert arr[30, 30, 0] == 70
+
+
+def test_apply_mode_post_processing_dispatcher():
+    """Tests dispatcher applies the correct profile for all 3 categories."""
+    img = Image.new("RGB", (40, 40), (248, 248, 248))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([10, 10, 30, 30], fill=(20, 20, 20))
+
+    res_sil = apply_mode_post_processing(img, mode="Silhouette")
+    assert (np.array(res_sil)[0, 0] == [255, 255, 255]).all()
+
+    res_line = apply_mode_post_processing(img, mode="Line Art")
+    assert (np.array(res_line)[0, 0] == [255, 255, 255]).all()
+
+    res_illus = apply_mode_post_processing(img, mode="Illustration")
+    assert res_illus.size == (40, 40)

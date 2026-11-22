@@ -2,7 +2,8 @@
 
 from pathlib import Path
 from typing import List, Optional
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
     QHeaderView,
@@ -22,6 +23,7 @@ from stockpixel.ui.components.header import HeaderWidget
 from stockpixel.ui.components.progress_section import ProgressSectionWidget
 from stockpixel.ui.components.queue_table import QueueTableWidget
 from stockpixel.ui.components.settings_panel import SettingsPanel
+from stockpixel.ui.preview_dialog import PreviewDialog
 from stockpixel.utils.logger import logger
 
 
@@ -78,11 +80,15 @@ class MainWindow(QMainWindow):
         self.action_bar.add_folder_clicked.connect(self._on_add_folder)
         self.action_bar.remove_selected_clicked.connect(self._on_remove_selected)
         self.action_bar.clear_queue_clicked.connect(self._on_clear_queue)
+        self.action_bar.preview_clicked.connect(self._on_preview_clicked)
         self.action_bar.start_clicked.connect(self._on_start_upscaling)
         self.action_bar.stop_clicked.connect(self._on_stop_upscaling)
 
-        # Drag and Drop on Queue Table
+        # Queue Table Signals
         self.queue_table.files_dropped.connect(self._on_files_dropped)
+        self.queue_table.preview_requested.connect(self._on_preview_row)
+        self.queue_table.open_folder_requested.connect(self._on_open_folder_row)
+        self.queue_table.itemSelectionChanged.connect(self._on_table_selection_changed)
 
     def _on_add_images(self):
         """Handles file dialog selection for individual images."""
@@ -196,6 +202,37 @@ class MainWindow(QMainWindow):
         else:
             self.progress_section.update_status("Queue is empty. Add or drag and drop images to begin.")
 
+    def _on_table_selection_changed(self):
+        """Updates preview button state based on current row selection."""
+        selected = len(self.queue_table.selectionModel().selectedRows()) > 0
+        self.action_bar.set_preview_enabled(selected)
+
+    def _on_preview_clicked(self):
+        """Opens PreviewDialog for the currently selected row."""
+        selected_rows = [i.row() for i in self.queue_table.selectionModel().selectedRows()]
+        if selected_rows:
+            self._on_preview_row(selected_rows[0])
+
+    def _on_preview_row(self, row: int):
+        """Opens visual comparison and microstock quality report dialog for the given row."""
+        if 0 <= row < len(self.queue_manager):
+            item = self.queue_manager.items[row]
+            dialog = PreviewDialog(item, self)
+            dialog.exec()
+
+    def _on_open_folder_row(self, row: int):
+        """Opens Windows Explorer at the folder containing the output or source image."""
+        if 0 <= row < len(self.queue_manager):
+            item = self.queue_manager.items[row]
+            target_path = item.path
+            if item.output_paths:
+                for p in item.output_paths:
+                    if p.exists():
+                        target_path = p
+                        break
+            if target_path.exists():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target_path.parent)))
+
     def _on_start_upscaling(self):
         """Initiates background batch upscaling on pending queue items."""
         pending_items = self.queue_manager.get_pending_items()
@@ -245,6 +282,9 @@ class MainWindow(QMainWindow):
             scale_factor=settings["scale"],
             output_format=settings["format"],
             output_dir=out_dir,
+            mode=settings.get("mode", "Line Art"),
+            model_name=settings.get("model_name"),
+            clean_background=settings.get("clean_background", True),
             parent=self,
         )
 

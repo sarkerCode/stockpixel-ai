@@ -18,6 +18,13 @@ DEFAULT_OUTPUT_DIR = Path.home() / "Pictures" / "StockPixel_Output"
 # Supported Formats
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
+# Processing Mode Options
+MODE_LINE_ART = "Line Art"
+MODE_SILHOUETTE = "Silhouette"
+MODE_ILLUSTRATION = "Illustration"
+PROCESSING_MODES = [MODE_LINE_ART, MODE_SILHOUETTE, MODE_ILLUSTRATION]
+DEFAULT_PROCESSING_MODE = MODE_LINE_ART
+
 # Upscale Settings Options
 UPSCALE_FACTORS = [2, 4]
 DEFAULT_UPSCALE_FACTOR = 2
@@ -33,6 +40,20 @@ DEFAULT_JPEG_SUBSAMPLING = 0  # 4:4:4 highest quality
 DEFAULT_TILE_SIZE = 256  # Tile dimension in pixels to keep RAM strictly < 1.5 GB
 DEFAULT_TILE_PAD = 16    # Overlap padding to avoid boundary seam artifacts
 NUM_THREADS = max(1, min(4, (os.cpu_count() or 2)))
+
+# Line Art Enhancement Defaults
+DEFAULT_DENOISE_ENABLED = True
+DEFAULT_OPTIMIZE_TRACE_ENABLED = True
+DEFAULT_BG_CLEANUP_THRESHOLD = 246
+DEFAULT_DARK_STROKE_THRESHOLD = 40
+
+# Microstock Technical Compliance Standards (Adobe Stock / Shutterstock / Freepik)
+MICROSTOCK_MIN_MEGAPIXELS = 4.0        # Minimum 4 MP required by Adobe Stock
+MICROSTOCK_RECOMMENDED_MP = 8.0       # Recommended >= 8-12 MP for premium vector/illustration
+MICROSTOCK_MAX_MEGAPIXELS = 100.0      # Maximum upload ceiling
+MICROSTOCK_MAX_DIMENSION = 12000       # Maximum edge length
+MICROSTOCK_MAX_JPEG_MB = 45.0          # Adobe Stock maximum file size
+MICROSTOCK_MIN_JPEG_KB = 300.0         # Under 300 KB indicates excessive compression
 
 # Color System (Modern Slate / Sky Blue Palette)
 COLOR_PRIMARY = "#0EA5E9"        # Sky Blue Primary

@@ -6,7 +6,7 @@ Last Updated: 2026-11-22
 
 ## 1. Project Overview
 
-**StockPixel AI** is a professional, lightweight, completely offline desktop application for Windows, engineered to upscale low-resolution line art, engravings, ink drawings, and monochrome raster illustrations for Microstock contributors (Adobe Stock, Freepik, Shutterstock, Etsy, etc.). It prepares high-fidelity raster assets ready for vector tracing and EPS generation.
+**StockPixel AI** is a professional, lightweight, completely offline desktop application for Windows, engineered to upscale low-resolution line art, silhouettes, engravings, ink drawings, and monochrome raster illustrations for Microstock contributors (Adobe Stock, Freepik, Shutterstock, Etsy, etc.). It prepares high-fidelity raster assets ready for vector tracing and EPS generation.
 
 - **Primary Target Audience**: Microstock vector artists & illustrators
 - **Target OS**: Windows 10 / 11 (64-bit)
@@ -16,7 +16,7 @@ Last Updated: 2026-11-22
 
 ## 2. Current Development Phase
 
-**Phase 04: Batch Processing & Multi-Format Export (COMPLETED) ➔ Ready for Phase 05: Line Art Quality, Contrast & Artifact Optimization**
+**Phase 05: Line Art Quality, Silhouette Optimization & Microstock Quality (COMPLETED) ➔ Ready for Phase 06: True Vector EPS Converter**
 
 ---
 
@@ -29,8 +29,8 @@ Last Updated: 2026-11-22
 | **Phase 02** | Image Management (Queue, Validation, Drag & Drop) | **Completed** | 2026-11-22 |
 | **Phase 03** | AI Engine Integration (Waifu2x ONNX, CPU Inference, Tiling) | **Completed** | 2026-11-22 |
 | **Phase 04** | Batch Processing & Multi-Format Export (JPG, PNG) | **Completed** | 2026-11-22 |
-| **Phase 05** | Line Art Quality, Contrast & Artifact Optimization | **Next Up** | - |
-| **Phase 06** | True Vector EPS Converter (Potrace Integration) | Pending | - |
+| **Phase 05** | Line Art Quality, Silhouette Optimization & Quality Check | **Completed** | 2026-11-22 |
+| **Phase 06** | True Vector EPS Converter (Potrace Integration) | **Next Up** | - |
 | **Phase 07** | Windows Packaging (PyInstaller standalone EXE) & Testing | Pending | - |
 
 ---
@@ -51,7 +51,7 @@ Last Updated: 2026-11-22
 - [x] Built centralized modern styling system (`stockpixel/ui/styles.py`) utilizing the prescribed slate & sky-blue color palette.
 - [x] Developed modular UI components:
   - Header with branding, app title, and offline badge (`stockpixel/ui/components/header.py`).
-  - Settings panel with model, upscale factor (2x, 4x), format, and output folder chooser (`stockpixel/ui/components/settings_panel.py`).
+  - Settings panel with mode, upscale factor (2x, 4x), format, and output folder chooser (`stockpixel/ui/components/settings_panel.py`).
   - Action buttons bar with state management (`stockpixel/ui/components/action_bar.py`).
   - Queue table widget with column formatting and drag-and-drop support (`stockpixel/ui/components/queue_table.py`).
   - Progress section with progress bar, counter badges, and status message (`stockpixel/ui/components/progress_section.py`).
@@ -95,12 +95,30 @@ Last Updated: 2026-11-22
   - Fault tolerance: corrupted or unreadable images fail individually without crashing the batch.
   - Cooperative cancellation: `cancel()` stops processing gracefully at the active tile.
 - [x] Built batch coordinator `BatchProcessor` and `BatchConfig` (`stockpixel/core/batch_processor.py`).
-- [x] Integrated batch workflow into `MainWindow` (`stockpixel/ui/main_window.py`):
-  - Connected `Start Upscaling` and `Stop` actions.
-  - Real-time row status updates (`Processing...`, `Completed`, `Failed`).
-  - Overall progress bar and counter badges (`Completed: X`, `Failed: Y`).
-  - Safe window closure interception (`closeEvent`) if background batch is active.
-- [x] Comprehensive automated test suite (`tests/test_batch_processing.py`).
+- [x] Integrated batch workflow into `MainWindow` (`stockpixel/ui/main_window.py`).
+
+### Phase 05: Line Art Quality, Silhouette Optimization & Microstock Quality
+- [x] Implemented Three Targeted Processing Modes:
+  - **Line Art**: Optimized for coloring books, ink sketches, and botanical drawings with line deepening and background cleanup.
+  - **Silhouette**: Tailored for solid black/white shapes (animals, birds, humans, botanical silhouettes, clipart). Purifies interior solid fills, cleans background, and preserves subpixel anti-aliasing transitions so vector tracing generates smooth organic curves without staircase pixelation.
+  - **Illustration**: Conservative non-destructive enhancement protecting delicate vintage engravings, cross-hatching, and halftone stippling.
+- [x] Built `post_process.py` (`stockpixel/engine/post_process.py`) providing high-speed NumPy vectorized operations with zero heavy dependencies.
+- [x] Built Microstock Technical Quality Checker (`stockpixel/core/quality_checker.py`):
+  - Minimum Resolution & Megapixels (validates against Adobe Stock's 4.0 MP rule).
+  - Maximum upload dimensions (< 100 MP, < 12,000 px).
+  - File size validation (JPEG 1 - 45 MB).
+  - Color profile compliance (sRGB IEC61966-2.1).
+  - Image format compatibility (JPEG/PNG).
+  - Aspect ratio sanity check (flags extreme panoramic slivers > 5:1).
+  - Background cleanliness detection (flags scanner smudge and off-white gray haze).
+  - Contour sharpness and blur detection.
+  - Prominent microstock reviewer disclaimer.
+- [x] Built Before/After Preview Dialog (`stockpixel/ui/preview_dialog.py`):
+  - Side-by-side synchronized viewports (scrolling one pane moves the other in lockstep).
+  - Zoom controls (Zoom In, Zoom Out, 100% Actual Size, Fit to Window).
+  - Embedded Microstock Technical Quality Report tab with status badges and suggestions.
+- [x] Integrated Preview button and context menu in `MainWindow` and `QueueTableWidget`.
+- [x] Comprehensive automated test coverage (`tests/test_post_process.py`, `tests/test_quality_checker.py`, `tests/test_preview_dialog.py`).
 
 ---
 
@@ -108,34 +126,15 @@ Last Updated: 2026-11-22
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -v`  
-Result: **26 passed in 7.35s**
+Result: **39 passed in 8.08s**
 
-- `tests/test_batch_processing.py::test_exporter_safe_output_path` ➔ **PASSED**
-- `tests/test_batch_processing.py::test_exporter_export_image_jpg_and_png` ➔ **PASSED**
-- `tests/test_batch_processing.py::test_batch_processor_config` ➔ **PASSED**
-- `tests/test_batch_processing.py::test_batch_worker_sequential_execution` ➔ **PASSED**
-- `tests/test_batch_processing.py::test_batch_worker_error_recovery` ➔ **PASSED**
-- `tests/test_batch_processing.py::test_batch_worker_cancellation` ➔ **PASSED**
-- `tests/test_onnx_engine.py::test_onnx_engine_load` ➔ **PASSED**
-- `tests/test_onnx_engine.py::test_image_utils_roundtrip` ➔ **PASSED**
-- `tests/test_onnx_engine.py::test_waifu2x_2x_upscale` ➔ **PASSED**
-- `tests/test_onnx_engine.py::test_waifu2x_tiled_upscale` ➔ **PASSED**
-- `tests/test_onnx_engine.py::test_waifu2x_4x_upscale` ➔ **PASSED**
-- `tests/test_onnx_engine.py::test_waifu2x_cancellation` ➔ **PASSED**
-- `tests/test_queue_manager.py::test_add_valid_images` ➔ **PASSED**
-- `tests/test_queue_manager.py::test_deduplication` ➔ **PASSED**
-- `tests/test_queue_manager.py::test_reject_unsupported_extension` ➔ **PASSED**
-- `tests/test_queue_manager.py::test_reject_corrupt_or_empty_image` ➔ **PASSED**
-- `tests/test_queue_manager.py::test_add_directory` ➔ **PASSED**
-- `tests/test_queue_manager.py::test_remove_items` ➔ **PASSED**
-- `tests/test_queue_manager.py::test_clear_queue` ➔ **PASSED**
-- `tests/test_ui_components.py::test_main_window_structure` ➔ **PASSED**
-- `tests/test_ui_components.py::test_main_window_queue_integration` ➔ **PASSED**
-- `tests/test_ui_components.py::test_settings_panel_defaults` ➔ **PASSED**
-- `tests/test_ui_components.py::test_queue_table_columns_and_status` ➔ **PASSED**
-- `tests/test_ui_components.py::test_action_bar_state` ➔ **PASSED**
-- `tests/test_ui_components.py::test_progress_section_updates` ➔ **PASSED**
-- `tests/test_ui_components.py::test_main_window_start_and_stop_batch` ➔ **PASSED**
+- `tests/test_batch_processing.py` (6 tests) ➔ **ALL PASSED**
+- `tests/test_onnx_engine.py` (6 tests) ➔ **ALL PASSED**
+- `tests/test_post_process.py` (7 tests) ➔ **ALL PASSED**
+- `tests/test_preview_dialog.py` (2 tests) ➔ **ALL PASSED**
+- `tests/test_quality_checker.py` (4 tests) ➔ **ALL PASSED**
+- `tests/test_queue_manager.py` (7 tests) ➔ **ALL PASSED**
+- `tests/test_ui_components.py` (7 tests) ➔ **ALL PASSED**
 
 ---
 
@@ -156,6 +155,7 @@ StockPixel-AI/
 │   ├── ui/
 │   │   ├── __init__.py
 │   │   ├── main_window.py
+│   │   ├── preview_dialog.py
 │   │   ├── styles.py
 │   │   └── components/
 │   │       ├── __init__.py
@@ -169,11 +169,13 @@ StockPixel-AI/
 │   │   ├── queue_manager.py
 │   │   ├── batch_processor.py
 │   │   ├── worker.py
-│   │   └── exporter.py
+│   │   ├── exporter.py
+│   │   └── quality_checker.py
 │   ├── engine/
 │   │   ├── __init__.py
 │   │   ├── image_utils.py
 │   │   ├── onnx_engine.py
+│   │   ├── post_process.py
 │   │   ├── waifu2x.py
 │   │   └── models/
 │   │       ├── README.md
@@ -187,6 +189,9 @@ StockPixel-AI/
     ├── conftest.py
     ├── test_batch_processing.py
     ├── test_onnx_engine.py
+    ├── test_post_process.py
+    ├── test_preview_dialog.py
+    ├── test_quality_checker.py
     ├── test_queue_manager.py
     └── test_ui_components.py
 ```
@@ -195,7 +200,9 @@ StockPixel-AI/
 
 ## 7. Next Development Task
 
-**Phase 05: Line Art Quality, Contrast & Artifact Optimization**
-- Denoise and JPEG compression artifact removal using Waifu2x noise reduction.
-- Edge crispness and contrast enhancement for line art intended for Adobe Illustrator Image Trace.
-- Lightweight Before/After comparison preview dialog (`stockpixel/ui/preview_dialog.py`).
+**Phase 06: True Vector EPS Converter (Potrace Integration)**
+- Optional standalone vectorization module.
+- Grayscale thresholding and binary bitmap preparation.
+- Potrace integration for bitmap-to-vector path tracing (generating real vector paths, not embedded raster).
+- SVG intermediate generation and vector preview.
+- True EPS export compatible with Adobe Illustrator.

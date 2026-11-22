@@ -3,6 +3,7 @@
 from pathlib import Path
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -16,10 +17,16 @@ from PySide6.QtWidgets import (
 )
 
 from stockpixel.config import (
+    DEFAULT_BG_CLEANUP_THRESHOLD,
     DEFAULT_OUTPUT_DIR,
     DEFAULT_OUTPUT_FORMAT,
+    DEFAULT_PROCESSING_MODE,
     DEFAULT_UPSCALE_FACTOR,
+    MODE_ILLUSTRATION,
+    MODE_LINE_ART,
+    MODE_SILHOUETTE,
     OUTPUT_FORMATS,
+    PROCESSING_MODES,
     UPSCALE_FACTORS,
 )
 
@@ -49,14 +56,15 @@ class SettingsPanel(QFrame):
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(8)
 
-        # 1. AI Model (Fixed to high-quality Waifu2x Line Art)
-        lbl_model = QLabel("AI Model:", self)
-        lbl_model.setObjectName("labelSecondary")
-        self.combo_model = QComboBox(self)
-        self.combo_model.addItems(["Waifu2x Line Art (Optimized for Drawing & Trace)"])
-        self.combo_model.setEnabled(False)  # Kept locked to the best line art model
-        grid.addWidget(lbl_model, 0, 0)
-        grid.addWidget(self.combo_model, 1, 0)
+        # 1. Processing Mode (Line Art, Silhouette, Illustration)
+        lbl_mode = QLabel("Processing Mode:", self)
+        lbl_mode.setObjectName("labelSecondary")
+        self.combo_mode = QComboBox(self)
+        self.combo_mode.addItems(PROCESSING_MODES)
+        self.combo_mode.setCurrentText(DEFAULT_PROCESSING_MODE)
+        self.combo_mode.currentTextChanged.connect(self._on_mode_changed)
+        grid.addWidget(lbl_mode, 0, 0)
+        grid.addWidget(self.combo_mode, 1, 0)
 
         # 2. Upscale Factor (2x, 4x)
         lbl_factor = QLabel("Upscale Factor:", self)
@@ -79,6 +87,23 @@ class SettingsPanel(QFrame):
         grid.addWidget(self.combo_format, 1, 2)
 
         main_layout.addLayout(grid)
+
+        # Enhancement Options Row
+        options_layout = QHBoxLayout()
+        options_layout.setSpacing(20)
+
+        self.chk_clean_bg = QCheckBox("Clean Background Haze (Pure White)", self)
+        self.chk_clean_bg.setChecked(True)
+        self.chk_clean_bg.setToolTip("Clamps near-white scanner and compression haze to pure #FFFFFF.")
+        options_layout.addWidget(self.chk_clean_bg)
+
+        self.chk_denoise = QCheckBox("Clean Compression Artifacts (Denoise)", self)
+        self.chk_denoise.setChecked(True)
+        self.chk_denoise.setToolTip("Removes JPEG mosquito noise and compression rings.")
+        options_layout.addWidget(self.chk_denoise)
+
+        options_layout.addStretch()
+        main_layout.addLayout(options_layout)
 
         # 4. Output Folder Selector
         folder_layout = QVBoxLayout()
@@ -115,18 +140,48 @@ class SettingsPanel(QFrame):
             self.edit_output_dir.setText(selected_dir)
             self.output_dir_changed.emit(selected_dir)
 
+    def _on_mode_changed(self, mode: str):
+        """Automatically updates default processing flags based on active category."""
+        if mode == MODE_ILLUSTRATION:
+            # Preserves fine cross-hatching and engraving halftones
+            self.chk_denoise.setChecked(False)
+            self.chk_clean_bg.setChecked(True)
+        elif mode == MODE_SILHOUETTE:
+            # Solid shapes benefit from strong artifact suppression & pure background
+            self.chk_denoise.setChecked(True)
+            self.chk_clean_bg.setChecked(True)
+        else:
+            # Line Art
+            self.chk_denoise.setChecked(True)
+            self.chk_clean_bg.setChecked(True)
+
     def get_settings(self) -> dict:
         """Returns the currently selected configuration settings."""
+        mode = self.combo_mode.currentText()
+        denoise = self.chk_denoise.isChecked()
+
+        # Select ONNX model based on mode and denoise selection
+        if not denoise or mode == MODE_ILLUSTRATION:
+            model_name = "scale2x"
+        else:
+            model_name = "noise1_scale2x"
+
         return {
-            "model": "waifu2x_lineart",
+            "mode": mode,
+            "model_name": model_name,
             "scale": self.combo_factor.currentData(),
             "format": self.combo_format.currentText(),
+            "clean_background": self.chk_clean_bg.isChecked(),
+            "denoise": denoise,
             "output_dir": Path(self.edit_output_dir.text().strip() or DEFAULT_OUTPUT_DIR),
         }
 
     def set_enabled(self, enabled: bool):
         """Enable or disable controls during processing."""
+        self.combo_mode.setEnabled(enabled)
         self.combo_factor.setEnabled(enabled)
         self.combo_format.setEnabled(enabled)
+        self.chk_clean_bg.setEnabled(enabled)
+        self.chk_denoise.setEnabled(enabled)
         self.edit_output_dir.setEnabled(enabled)
         self.btn_browse.setEnabled(enabled)

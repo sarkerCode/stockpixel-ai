@@ -2,12 +2,13 @@
 
 from pathlib import Path
 from typing import List
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
     QLabel,
+    QMenu,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -22,6 +23,8 @@ class QueueTableWidget(QTableWidget):
 
     # Signal emitted when files are dropped onto the widget
     files_dropped = Signal(list)
+    preview_requested = Signal(int)
+    open_folder_requested = Signal(int)
 
     COL_FILENAME = 0
     COL_DIMENSIONS = 1
@@ -53,6 +56,28 @@ class QueueTableWidget(QTableWidget):
 
         # Enable Drag & Drop
         self.setAcceptDrops(True)
+
+        # Context Menu & Double Click
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._show_context_menu)
+        self.cellDoubleClicked.connect(lambda row, col: self.preview_requested.emit(row))
+
+    def _show_context_menu(self, pos: QPoint):
+        """Displays contextual actions for the clicked row."""
+        item = self.itemAt(pos)
+        if not item:
+            return
+
+        row = item.row()
+        menu = QMenu(self)
+
+        act_preview = menu.addAction("👁️ Preview & Microstock Quality Check")
+        act_preview.triggered.connect(lambda: self.preview_requested.emit(row))
+
+        act_folder = menu.addAction("📁 Open Output Folder")
+        act_folder.triggered.connect(lambda: self.open_folder_requested.emit(row))
+
+        menu.exec(self.viewport().mapToGlobal(pos))
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
