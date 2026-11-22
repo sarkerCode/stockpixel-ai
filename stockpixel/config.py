@@ -1,6 +1,7 @@
 """Central configuration and constants for StockPixel AI."""
 
 import os
+import sys
 from pathlib import Path
 
 # Application Metadata
@@ -8,11 +9,24 @@ APP_NAME = "StockPixel AI"
 APP_SUBTITLE = "Offline AI Image Upscaler"
 APP_VERSION = "1.0.0"
 
-# Base Paths
-ROOT_DIR = Path(__file__).resolve().parent.parent
-STOCKPIXEL_DIR = ROOT_DIR / "stockpixel"
-ASSETS_DIR = ROOT_DIR / "assets"
-MODELS_DIR = STOCKPIXEL_DIR / "engine" / "models"
+# Base Paths (Frozen PyInstaller bundle vs Dev Environment)
+if getattr(sys, "frozen", False):
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    ROOT_DIR = BUNDLE_DIR
+    STOCKPIXEL_DIR = BUNDLE_DIR / "stockpixel"
+    ASSETS_DIR = BUNDLE_DIR / "assets"
+    if (BUNDLE_DIR / "models").is_dir():
+        MODELS_DIR = BUNDLE_DIR / "models"
+    elif (STOCKPIXEL_DIR / "engine" / "models").is_dir():
+        MODELS_DIR = STOCKPIXEL_DIR / "engine" / "models"
+    else:
+        MODELS_DIR = BUNDLE_DIR / "stockpixel" / "engine" / "models"
+else:
+    ROOT_DIR = Path(__file__).resolve().parent.parent
+    STOCKPIXEL_DIR = ROOT_DIR / "stockpixel"
+    ASSETS_DIR = ROOT_DIR / "assets"
+    MODELS_DIR = STOCKPIXEL_DIR / "engine" / "models"
+
 DEFAULT_OUTPUT_DIR = Path.home() / "Pictures" / "StockPixel_Output"
 
 # Supported Formats

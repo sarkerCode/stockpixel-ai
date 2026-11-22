@@ -43,7 +43,8 @@ htmlcov/
 
 # PyInstaller / Build
 *.manifest
-*.spec
+build/
+dist/
 
 # OS Specific
 Thumbs.db
