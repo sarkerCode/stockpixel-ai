@@ -160,11 +160,8 @@ class SettingsPanel(QFrame):
         mode = self.combo_mode.currentText()
         denoise = self.chk_denoise.isChecked()
 
-        # Select ONNX model based on mode and denoise selection
-        if not denoise or mode == MODE_ILLUSTRATION:
-            model_name = "scale2x"
-        else:
-            model_name = "noise1_scale2x"
+        # Select ONNX model based on denoise selection
+        model_name = "noise1_scale2x" if denoise else "scale2x"
 
         return {
             "mode": mode,

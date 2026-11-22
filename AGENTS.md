@@ -14,6 +14,7 @@ Its core purpose is to upscale low-resolution JPG/PNG line art and black-and-whi
 - Black and White Line Art
 - Coloring Book Illustrations
 - Botanical & Ink Drawings
+- Solid & Botanical Silhouettes (Animals, Birds, Humans, Clipart)
 - Vintage Engraving Artwork
 - Monochrome Art for Adobe Illustrator Image Trace
 
@@ -86,11 +87,13 @@ StockPixel-AI/
 │   │   ├── queue_manager.py   # Queue state, validation, deduplication
 │   │   ├── batch_processor.py # Batch coordinator
 │   │   ├── worker.py          # QThread worker for async execution
-│   │   └── exporter.py        # Safe file export (naming, formats, metadata)
+│   │   ├── exporter.py        # Safe file export (naming, formats, metadata)
+│   │   └── quality_checker.py # Microstock compliance validation (Adobe Stock 4 MP)
 │   ├── engine/                # AI inference & image processing
 │   │   ├── __init__.py
 │   │   ├── onnx_engine.py     # ONNX Runtime CPU inference session
 │   │   ├── waifu2x.py         # Waifu2x line art inference & tiling pipeline
+│   │   ├── post_process.py    # Line art, silhouette, illustration post-processing
 │   │   ├── image_utils.py     # Format conversion, color space, padding
 │   │   └── models/            # Bundled ONNX models & license manifests
 │   ├── vector/                # Phase 06: Vector Conversion (Optional module)
