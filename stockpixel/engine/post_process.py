@@ -261,6 +261,25 @@ def optimize_illustration(
     )
 
 
+def optimize_one_line_art(
+    image: Image.Image,
+    clean_background: bool = True,
+    bg_threshold: int = DEFAULT_BG_CLEANUP_THRESHOLD,
+) -> Image.Image:
+    """Preserves the delicate continuous strokes of AI-generated one-line artwork.
+
+    One-line drawings rely on thin, lightly anti-aliased strokes rather than heavy
+    fills. Background haze is cleaned, but stroke pixels are deliberately NOT
+    deepened so that single-pixel paths survive binarization and vector tracing.
+    """
+    return optimize_line_art(
+        image=image,
+        clean_background=clean_background,
+        bg_threshold=bg_threshold,
+        deepen_lines=False,
+    )
+
+
 # Alias for backward compatibility
 optimize_for_vector_trace = optimize_line_art
 
@@ -285,6 +304,9 @@ def apply_mode_post_processing(
     if "Silhouette" in mode_normalized:
         logger.info("Applying Silhouette category post-processing.")
         return optimize_silhouette(image, clean_background=clean_background)
+    elif "One Line" in mode_normalized:
+        logger.info("Applying One Line Art category post-processing.")
+        return optimize_one_line_art(image, clean_background=clean_background)
     elif "Illustration" in mode_normalized:
         logger.info("Applying Illustration category post-processing.")
         return optimize_illustration(image, clean_background=clean_background)

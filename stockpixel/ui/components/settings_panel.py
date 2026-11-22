@@ -25,6 +25,7 @@ from stockpixel.config import (
     DEFAULT_UPSCALE_FACTOR,
     MODE_ILLUSTRATION,
     MODE_LINE_ART,
+    MODE_ONE_LINE,
     MODE_SILHOUETTE,
     OUTPUT_FORMATS,
     PROCESSING_MODES,
@@ -100,7 +101,10 @@ class SettingsPanel(QFrame):
 
         self.chk_denoise = QCheckBox("Clean Compression Artifacts (Denoise)", self)
         self.chk_denoise.setChecked(True)
-        self.chk_denoise.setToolTip("Removes JPEG mosquito noise and compression rings.")
+        self.chk_denoise.setToolTip(
+            "Uses the denoising AI model for scanned / compressed sources. "
+            "Turn OFF for clean AI-generated art to keep thin strokes crisp."
+        )
         options_layout.addWidget(self.chk_denoise)
 
         options_layout.addStretch()
@@ -178,8 +182,8 @@ class SettingsPanel(QFrame):
 
     def _on_mode_changed(self, mode: str):
         """Automatically updates default processing flags based on active category."""
-        if mode == MODE_ILLUSTRATION:
-            # Preserves fine cross-hatching and engraving halftones
+        if mode in (MODE_ILLUSTRATION, MODE_ONE_LINE):
+            # AI-generated / clean sources: denoising would soften thin single strokes
             self.chk_denoise.setChecked(False)
             self.chk_clean_bg.setChecked(True)
         elif mode == MODE_SILHOUETTE:

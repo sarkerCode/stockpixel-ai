@@ -120,6 +120,18 @@ def test_optimize_illustration_conservative():
     assert arr[30, 30, 0] == 70
 
 
+def test_one_line_art_preserves_fine_strokes():
+    """One Line Art mode must not crush thin anti-aliased AI-generated strokes."""
+    img = Image.new("RGB", (60, 60), (248, 248, 248))
+    ImageDraw.Draw(img).line([(10, 10), (50, 50)], fill=(70, 70, 70), width=1)
+
+    result = apply_mode_post_processing(img, mode="One Line Art")
+    arr = np.array(result)
+
+    assert (arr[0, 0] == [255, 255, 255]).all()
+    assert arr[30, 30, 0] == 70  # stroke kept, unlike Line Art mode which deepens it
+
+
 def test_apply_mode_post_processing_dispatcher():
     """Tests dispatcher applies the correct profile for all 3 categories."""
     img = Image.new("RGB", (40, 40), (248, 248, 248))

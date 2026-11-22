@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from stockpixel.config import COLOR_ERROR, COLOR_PRIMARY, COLOR_SUCCESS, COLOR_TEXT_SECONDARY
+from stockpixel.ui.styles import CONTEXT_MENU_STYLESHEET
 
 
 class QueueTableWidget(QTableWidget):
@@ -71,6 +72,7 @@ class QueueTableWidget(QTableWidget):
 
         row = item.row()
         menu = QMenu(self)
+        menu.setStyleSheet(CONTEXT_MENU_STYLESHEET)
 
         act_preview = menu.addAction("👁️ Preview & Microstock Quality Check")
         act_preview.triggered.connect(lambda: self.preview_requested.emit(row))

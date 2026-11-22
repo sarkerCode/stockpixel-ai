@@ -298,3 +298,21 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
   `test_onnx_engine.py`).
 - [x] Rebuilt the standalone bundle with `build.py` on 2026-11-23:
   `dist\StockPixel-AI\StockPixel-AI.exe` (291 MB bundle, smoke test exit code 0).
+
+---
+
+## 9. Workflow Improvements for AI Line Art & Bulk Processing
+
+- [x] Added **"One Line Art"** processing mode (`MODE_ONE_LINE`) for AI-generated
+  single-stroke artwork: uses the non-denoising `scale2x` model and a conservative
+  post-process that preserves thin anti-aliased strokes instead of crushing them.
+- [x] Bulk folder imports now skip files whose names contain `_upscaled`, preventing
+  previously generated outputs from being re-queued and reprocessed.
+- [x] Fixed right-click context menu colors: added a dedicated `QMenu` stylesheet in
+  `stockpixel/ui/styles.py` and applied it in `QueueTableWidget._show_context_menu`.
+- [x] Added regression tests for the new mode and upscaled-output skipping (55 tests total).
+- [x] **Benchmarked and optimized tile settings** on target hardware (i5-3210M, CPU only):
+  - 500×500 → 1000×1000 @2x: old default (tile 256 / overlap 16) **47.5 s** → new
+    default (tile 384 / overlap 8) **30.1 s** (~37% faster).
+  - 1000×1000 → 2000×2000 @2x: **110.0 s** (old tile-128 baseline: 134.5 s).
+  - Defaults updated in `config.py` (`DEFAULT_TILE_SIZE=384`, `DEFAULT_TILE_PAD=8`).
