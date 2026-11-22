@@ -121,3 +121,25 @@ def test_progress_section_updates(qapp):
     progress.reset()
     assert progress.progress_bar.value() == 0
     assert "0" in progress.lbl_completed.text()
+
+
+def test_main_window_start_and_stop_batch(qapp, temp_image_files, tmp_path: Path):
+    """Verifies MainWindow initiates worker and responds to stop request."""
+    window = MainWindow()
+    out_dir = tmp_path / "win_out"
+    window.settings_panel.edit_output_dir.setText(str(out_dir))
+
+    window._process_added_paths(temp_image_files)
+    assert len(window.queue_manager.get_pending_items()) == 2
+
+    # Start upscaling
+    window._on_start_upscaling()
+    assert window.worker is not None
+    assert window.action_bar.btn_stop.isEnabled()
+    assert not window.action_bar.btn_start.isEnabled()
+
+    # Cancel immediately
+    window._on_stop_upscaling()
+    assert window.worker.is_cancelled()
+    window.worker.wait(10000)
+    assert not window.worker.isRunning()

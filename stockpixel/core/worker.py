@@ -1,0 +1,211 @@
+"""Background QThread worker for sequential image upscaling batch execution."""
+
+import gc
+from pathlib import Path
+from typing import List, Optional, Tuple
+from PySide6.QtCore import QThread, Signal
+from PIL import Image
+
+from stockpixel.config import (
+    DEFAULT_JPEG_QUALITY,
+    DEFAULT_TILE_PAD,
+    DEFAULT_TILE_SIZE,
+)
+from stockpixel.core.exporter import ImageExporter
+from stockpixel.core.queue_manager import ImageItem
+from stockpixel.engine.image_utils import load_image
+from stockpixel.engine.waifu2x import Waifu2xUpscaler
+from stockpixel.utils.logger import logger
+
+
+class BatchWorker(QThread):
+    """QThread worker executing sequential image upscaling in the background.
+
+    Keeps the PySide6 UI responsive at 60 FPS, processes images strictly one by one,
+    supports tile progress updates, safe cancellation, and error isolation.
+    """
+
+    # Signals
+    item_started = Signal(int, str)  # row_index, filename
+    tile_progress = Signal(int, int, str)  # current_tile, total_tiles, stage_msg
+    item_completed = Signal(int, list)  # row_index, list of saved Path strings
+    item_failed = Signal(int, str)  # row_index, error_message
+    batch_progress = Signal(int, int, int, int)  # processed, total, completed, failed
+    batch_finished = Signal(int, int, int)  # total, completed, failed
+    cancelled = Signal()
+
+    def __init__(
+        self,
+        items: List[Tuple[int, ImageItem]],
+        scale_factor: int = 2,
+        output_format: str = "PNG",
+        output_dir: Optional[Path] = None,
+        model_name: str = "scale2x",
+        tile_size: int = DEFAULT_TILE_SIZE,
+        tile_overlap: int = DEFAULT_TILE_PAD,
+        jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+        parent=None,
+    ):
+        """Initializes the BatchWorker.
+
+        Args:
+            items: Indexed list of tuples (row_index, ImageItem) to process.
+            scale_factor: Multiplier (2 or 4).
+            output_format: Destination format ('JPG', 'PNG', 'JPG + PNG').
+            output_dir: Destination folder path.
+            model_name: ONNX model name ('scale2x' or 'noise1_scale2x').
+            tile_size: Tile dimension for CPU inference.
+            tile_overlap: Tile overlap border.
+            jpeg_quality: Quality for JPEG compression (1-100).
+            parent: Optional QObject parent.
+        """
+        super().__init__(parent)
+        self.items = items
+        self.scale_factor = scale_factor
+        self.output_format = output_format
+        self.output_dir = Path(output_dir) if output_dir else Path.cwd()
+        self.model_name = model_name
+        self.tile_size = tile_size
+        self.tile_overlap = tile_overlap
+        self.jpeg_quality = jpeg_quality
+
+        self._is_cancelled: bool = False
+
+    def cancel(self):
+        """Requests cooperative cancellation of the running batch."""
+        self._is_cancelled = True
+        logger.info("Batch cancellation requested by user.")
+
+    def is_cancelled(self) -> bool:
+        """Returns True if user has requested batch cancellation."""
+        return self._is_cancelled
+
+    def run(self):
+        """Executes the sequential batch processing loop."""
+        total_items = len(self.items)
+        completed_count = 0
+        failed_count = 0
+        processed_count = 0
+
+        logger.info(
+            f"Starting batch worker: {total_items} items, {self.scale_factor}x, "
+            f"format={self.output_format}, dir={self.output_dir}"
+        )
+
+        upscaler: Optional[Waifu2xUpscaler] = None
+
+        try:
+            # Initialize AI upscaler once for the entire batch
+            try:
+                upscaler = Waifu2xUpscaler(
+                    model_name=self.model_name,
+                    tile_size=self.tile_size,
+                    tile_overlap=self.tile_overlap,
+                )
+            except Exception as e:
+                logger.error(f"Failed to load AI model '{self.model_name}': {e}")
+                for row_idx, item in self.items:
+                    item.status = "Failed"
+                    item.error_message = f"Model load error: {e}"
+                    failed_count += 1
+                    processed_count += 1
+                    self.item_failed.emit(row_idx, item.error_message)
+                    self.batch_progress.emit(
+                        processed_count, total_items, completed_count, failed_count
+                    )
+                self.batch_finished.emit(total_items, completed_count, failed_count)
+                return
+
+            for row_idx, item in self.items:
+                if self.is_cancelled():
+                    logger.info("Batch processing cancelled before starting next item.")
+                    break
+
+                self.item_started.emit(row_idx, item.filename)
+                item.status = "Processing..."
+                img: Optional[Image.Image] = None
+                upscaled: Optional[Image.Image] = None
+
+                try:
+                    # 1. Load image and metadata
+                    img, metadata = load_image(item.path)
+
+                    # 2. Define tile progress callback
+                    def on_tile_progress(
+                        curr_tile: int, total_tiles: int, pass_idx: int, total_passes: int
+                    ):
+                        if total_passes > 1:
+                            stage = f"Pass {pass_idx}/{total_passes} (Tile {curr_tile}/{total_tiles})"
+                        else:
+                            stage = f"Tile {curr_tile}/{total_tiles}"
+                        self.tile_progress.emit(curr_tile, total_tiles, stage)
+
+                    # 3. AI Upscaling inference
+                    upscaled = upscaler.upscale(
+                        image=img,
+                        scale_factor=self.scale_factor,
+                        progress_callback=on_tile_progress,
+                        is_cancelled=self.is_cancelled,
+                    )
+
+                    # Check for cancellation before exporting
+                    if self.is_cancelled():
+                        item.status = "Cancelled"
+                        break
+
+                    # 4. Export to disk
+                    saved_paths = ImageExporter.export_image(
+                        image=upscaled,
+                        original_path=item.path,
+                        output_dir=self.output_dir,
+                        output_format=self.output_format,
+                        jpeg_quality=self.jpeg_quality,
+                        metadata=metadata,
+                    )
+
+                    item.status = "Completed"
+                    item.output_paths = saved_paths
+                    item.error_message = ""
+                    completed_count += 1
+                    self.item_completed.emit(row_idx, [str(p) for p in saved_paths])
+                    logger.info(f"Item completed ({row_idx}): {item.filename}")
+
+                except InterruptedError:
+                    item.status = "Cancelled"
+                    logger.info(f"Inference interrupted for {item.filename}")
+                    break
+
+                except Exception as e:
+                    item.status = "Failed"
+                    item.error_message = str(e)
+                    failed_count += 1
+                    self.item_failed.emit(row_idx, str(e))
+                    logger.error(f"Item failed ({row_idx}) {item.filename}: {e}", exc_info=True)
+
+                finally:
+                    # Explicit memory cleanup after every single image
+                    if img is not None:
+                        del img
+                    if upscaled is not None:
+                        del upscaled
+                    gc.collect()
+
+                    processed_count += 1
+                    self.batch_progress.emit(
+                        processed_count, total_items, completed_count, failed_count
+                    )
+
+        finally:
+            if upscaler is not None:
+                upscaler.close()
+                del upscaler
+                gc.collect()
+
+            if self.is_cancelled():
+                self.cancelled.emit()
+
+            self.batch_finished.emit(total_items, completed_count, failed_count)
+            logger.info(
+                f"Batch worker finished. Total: {total_items}, "
+                f"Completed: {completed_count}, Failed: {failed_count}"
+            )

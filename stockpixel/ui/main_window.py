@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (
 )
 
 from stockpixel.config import APP_NAME
+from stockpixel.core.batch_processor import BatchConfig
 from stockpixel.core.queue_manager import ImageItem, QueueManager
+from stockpixel.core.worker import BatchWorker
 from stockpixel.ui.components.action_bar import ActionBarWidget
 from stockpixel.ui.components.header import HeaderWidget
 from stockpixel.ui.components.progress_section import ProgressSectionWidget
@@ -33,6 +35,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(800, 550)
 
         self.queue_manager = QueueManager()
+        self.worker: Optional[BatchWorker] = None
 
         self._init_ui()
         self._connect_signals()
@@ -75,6 +78,8 @@ class MainWindow(QMainWindow):
         self.action_bar.add_folder_clicked.connect(self._on_add_folder)
         self.action_bar.remove_selected_clicked.connect(self._on_remove_selected)
         self.action_bar.clear_queue_clicked.connect(self._on_clear_queue)
+        self.action_bar.start_clicked.connect(self._on_start_upscaling)
+        self.action_bar.stop_clicked.connect(self._on_stop_upscaling)
 
         # Drag and Drop on Queue Table
         self.queue_table.files_dropped.connect(self._on_files_dropped)
@@ -190,3 +195,126 @@ class MainWindow(QMainWindow):
             self.progress_section.update_status(f"{total_items} image(s) ready in queue.")
         else:
             self.progress_section.update_status("Queue is empty. Add or drag and drop images to begin.")
+
+    def _on_start_upscaling(self):
+        """Initiates background batch upscaling on pending queue items."""
+        pending_items = self.queue_manager.get_pending_items()
+        if not pending_items:
+            if len(self.queue_manager) == 0:
+                return
+
+            # If all items are completed or failed, offer to re-process
+            reply = QMessageBox.question(
+                self,
+                "Re-process Images?",
+                "All images in the queue have already been processed.\n"
+                "Would you like to reset their status and re-process them?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if reply == QMessageBox.Yes:
+                for item in self.queue_manager.items:
+                    item.status = "Pending"
+                    item.error_message = ""
+                    item.output_paths = []
+                self._refresh_queue_table()
+                pending_items = self.queue_manager.get_pending_items()
+            else:
+                return
+
+        settings = self.settings_panel.get_settings()
+        out_dir = Path(settings["output_dir"])
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            QMessageBox.critical(
+                self,
+                "Invalid Output Folder",
+                f"Could not create or access destination folder:\n{out_dir}\n\nError: {e}",
+            )
+            return
+
+        self.action_bar.set_processing_state(True)
+        self.settings_panel.set_enabled(False)
+        self.progress_section.set_progress(0)
+        self.progress_section.update_counts(0, 0, len(pending_items))
+        self.progress_section.update_status("Starting AI upscaling...")
+
+        self.worker = BatchWorker(
+            items=pending_items,
+            scale_factor=settings["scale"],
+            output_format=settings["format"],
+            output_dir=out_dir,
+            parent=self,
+        )
+
+        self.worker.item_started.connect(self._on_item_started)
+        self.worker.tile_progress.connect(self._on_tile_progress)
+        self.worker.item_completed.connect(self._on_item_completed)
+        self.worker.item_failed.connect(self._on_item_failed)
+        self.worker.batch_progress.connect(self._on_batch_progress)
+        self.worker.cancelled.connect(self._on_batch_cancelled)
+        self.worker.batch_finished.connect(self._on_batch_finished)
+
+        self.worker.start()
+
+    def _on_stop_upscaling(self):
+        """Requests cooperative cancellation of active worker thread."""
+        if self.worker and self.worker.isRunning():
+            self.action_bar.btn_stop.setEnabled(False)
+            self.progress_section.update_status("Cancelling batch... waiting for active tile.")
+            self.worker.cancel()
+
+    def _on_item_started(self, row_idx: int, filename: str):
+        self.queue_table.update_row_status(row_idx, "Processing...")
+        self.progress_section.update_status("Processing...", filename)
+
+    def _on_tile_progress(self, curr: int, total: int, stage_msg: str):
+        self.progress_section.update_status(stage_msg)
+
+    def _on_item_completed(self, row_idx: int, output_paths: list):
+        self.queue_table.update_row_status(row_idx, "Completed")
+
+    def _on_item_failed(self, row_idx: int, error_msg: str):
+        self.queue_table.update_row_status(row_idx, "Failed", error_msg)
+
+    def _on_batch_progress(self, processed: int, total: int, completed: int, failed: int):
+        percent = int((processed / total) * 100) if total > 0 else 0
+        self.progress_section.set_progress(percent)
+        self.progress_section.update_counts(completed, failed, total)
+
+    def _on_batch_cancelled(self):
+        self.progress_section.update_status("Batch processing cancelled by user.")
+
+    def _on_batch_finished(self, total: int, completed: int, failed: int):
+        self.action_bar.set_processing_state(False)
+        self.settings_panel.set_enabled(True)
+        self._update_ui_state()
+
+        if self.worker and self.worker.is_cancelled():
+            self.progress_section.update_status(
+                f"Batch cancelled. Completed: {completed}, Failed: {failed}."
+            )
+        else:
+            self.progress_section.update_status(
+                f"Finished! {completed} of {total} image(s) upscaled successfully."
+            )
+
+    def closeEvent(self, event):
+        """Ensures background thread is safely stopped before window destruction."""
+        if hasattr(self, "worker") and self.worker and self.worker.isRunning():
+            reply = QMessageBox.question(
+                self,
+                "Batch In Progress",
+                "An upscaling batch is currently running. Do you want to cancel and exit?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply == QMessageBox.Yes:
+                self.worker.cancel()
+                self.worker.wait(3000)
+                event.accept()
+            else:
+                event.ignore()
+        else:
+            event.accept()

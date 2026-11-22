@@ -16,7 +16,7 @@ Last Updated: 2026-11-22
 
 ## 2. Current Development Phase
 
-**Phase 03: AI Engine Integration (COMPLETED) ➔ Ready for Phase 04: Batch Processing & Multi-Format Export**
+**Phase 04: Batch Processing & Multi-Format Export (COMPLETED) ➔ Ready for Phase 05: Line Art Quality, Contrast & Artifact Optimization**
 
 ---
 
@@ -28,8 +28,8 @@ Last Updated: 2026-11-22
 | **Phase 01** | UI Foundation (PySide6 Main Window, Central Styling) | **Completed** | 2026-11-22 |
 | **Phase 02** | Image Management (Queue, Validation, Drag & Drop) | **Completed** | 2026-11-22 |
 | **Phase 03** | AI Engine Integration (Waifu2x ONNX, CPU Inference, Tiling) | **Completed** | 2026-11-22 |
-| **Phase 04** | Batch Processing & Multi-Format Export (JPG, PNG) | **Next Up** | - |
-| **Phase 05** | Line Art Quality, Contrast & Artifact Optimization | Pending | - |
+| **Phase 04** | Batch Processing & Multi-Format Export (JPG, PNG) | **Completed** | 2026-11-22 |
+| **Phase 05** | Line Art Quality, Contrast & Artifact Optimization | **Next Up** | - |
 | **Phase 06** | True Vector EPS Converter (Potrace Integration) | Pending | - |
 | **Phase 07** | Windows Packaging (PyInstaller standalone EXE) & Testing | Pending | - |
 
@@ -79,14 +79,43 @@ Last Updated: 2026-11-22
   - Peak Memory: 49.85 MB (strictly under 2 GB limit).
   - Post-run Memory: 1.18 MB.
 
+### Phase 04: Batch Processing & Multi-Format Export
+- [x] Built `ImageExporter` (`stockpixel/core/exporter.py`):
+  - Safe non-conflicting naming (`_upscaled.jpg`, `_upscaled.png`, `_upscaled_1.png`). Never overwrites user original files.
+  - High-fidelity JPEG export (Quality 95, 4:4:4 chroma subsampling, Pillow `optimize=True`).
+  - Lossless PNG export (preserves full alpha transparency).
+  - Dual format mode (`JPG + PNG`).
+  - Color mode handling (automatic white background blending for RGBA images exported to JPEG).
+  - Metadata preservation (ICC color profile, EXIF).
+- [x] Built background worker `BatchWorker` (`stockpixel/core/worker.py`) using `QThread`:
+  - 100% non-blocking UI running at 60 FPS.
+  - Strictly sequential batch processing (only one image loaded into RAM at a time).
+  - Explicit garbage collection (`del img`, `del upscaled`, `gc.collect()`).
+  - Per-tile progress reporting (`item_started`, `tile_progress`, `item_completed`, `item_failed`, `batch_progress`, `batch_finished`).
+  - Fault tolerance: corrupted or unreadable images fail individually without crashing the batch.
+  - Cooperative cancellation: `cancel()` stops processing gracefully at the active tile.
+- [x] Built batch coordinator `BatchProcessor` and `BatchConfig` (`stockpixel/core/batch_processor.py`).
+- [x] Integrated batch workflow into `MainWindow` (`stockpixel/ui/main_window.py`):
+  - Connected `Start Upscaling` and `Stop` actions.
+  - Real-time row status updates (`Processing...`, `Completed`, `Failed`).
+  - Overall progress bar and counter badges (`Completed: X`, `Failed: Y`).
+  - Safe window closure interception (`closeEvent`) if background batch is active.
+- [x] Comprehensive automated test suite (`tests/test_batch_processing.py`).
+
 ---
 
 ## 5. Automated Test Suite Results
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -v`  
-Result: **19 passed in 5.20s**
+Result: **26 passed in 7.35s**
 
+- `tests/test_batch_processing.py::test_exporter_safe_output_path` ➔ **PASSED**
+- `tests/test_batch_processing.py::test_exporter_export_image_jpg_and_png` ➔ **PASSED**
+- `tests/test_batch_processing.py::test_batch_processor_config` ➔ **PASSED**
+- `tests/test_batch_processing.py::test_batch_worker_sequential_execution` ➔ **PASSED**
+- `tests/test_batch_processing.py::test_batch_worker_error_recovery` ➔ **PASSED**
+- `tests/test_batch_processing.py::test_batch_worker_cancellation` ➔ **PASSED**
 - `tests/test_onnx_engine.py::test_onnx_engine_load` ➔ **PASSED**
 - `tests/test_onnx_engine.py::test_image_utils_roundtrip` ➔ **PASSED**
 - `tests/test_onnx_engine.py::test_waifu2x_2x_upscale` ➔ **PASSED**
@@ -106,6 +135,7 @@ Result: **19 passed in 5.20s**
 - `tests/test_ui_components.py::test_queue_table_columns_and_status` ➔ **PASSED**
 - `tests/test_ui_components.py::test_action_bar_state` ➔ **PASSED**
 - `tests/test_ui_components.py::test_progress_section_updates` ➔ **PASSED**
+- `tests/test_ui_components.py::test_main_window_start_and_stop_batch` ➔ **PASSED**
 
 ---
 
@@ -136,7 +166,10 @@ StockPixel-AI/
 │   │       └── progress_section.py
 │   ├── core/
 │   │   ├── __init__.py
-│   │   └── queue_manager.py
+│   │   ├── queue_manager.py
+│   │   ├── batch_processor.py
+│   │   ├── worker.py
+│   │   └── exporter.py
 │   ├── engine/
 │   │   ├── __init__.py
 │   │   ├── image_utils.py
@@ -152,6 +185,7 @@ StockPixel-AI/
 └── tests/
     ├── __init__.py
     ├── conftest.py
+    ├── test_batch_processing.py
     ├── test_onnx_engine.py
     ├── test_queue_manager.py
     └── test_ui_components.py
@@ -161,8 +195,7 @@ StockPixel-AI/
 
 ## 7. Next Development Task
 
-**Phase 04: Batch Processing & Multi-Format Export**
-- Build background worker (`stockpixel/core/worker.py`) using `QThread` to run processing off the main UI thread.
-- Implement sequential batch processing with cancellation, error recovery, and per-item progress signals.
-- Implement file exporter (`stockpixel/core/exporter.py`) with safe output naming (`_upscaled.jpg`, `_upscaled.png`), metadata preservation, and conflict avoidance.
-- Connect Start/Stop controls in UI to the background batch worker.
+**Phase 05: Line Art Quality, Contrast & Artifact Optimization**
+- Denoise and JPEG compression artifact removal using Waifu2x noise reduction.
+- Edge crispness and contrast enhancement for line art intended for Adobe Illustrator Image Trace.
+- Lightweight Before/After comparison preview dialog (`stockpixel/ui/preview_dialog.py`).
