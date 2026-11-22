@@ -1,0 +1,8 @@
+# StockPixel AI - Production Dependencies
+# CPU-only inference, low-overhead image processing & desktop GUI
+
+PySide6>=6.6.0,<6.9.0
+Pillow>=10.2.0,<11.2.0
+opencv-python-headless>=4.8.0,<5.0.0
+numpy>=1.26.0,<2.1.0
+onnxruntime>=1.17.0,<1.20.0

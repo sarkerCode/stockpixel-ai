@@ -1,0 +1,6 @@
+# StockPixel AI - Development, Testing & Packaging Dependencies
+-r requirements.txt
+
+pytest>=8.0.0
+pytest-qt>=4.4.0
+pyinstaller>=6.5.0

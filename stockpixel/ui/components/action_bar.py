@@ -1,0 +1,66 @@
+"""Action buttons bar for queue manipulation and process lifecycle control."""
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+
+
+class ActionBarWidget(QWidget):
+    """Bar housing primary and secondary actions for managing queue and upscaling."""
+
+    # Action Signals
+    add_images_clicked = Signal()
+    add_folder_clicked = Signal()
+    remove_selected_clicked = Signal()
+    clear_queue_clicked = Signal()
+    start_clicked = Signal()
+    stop_clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._init_ui()
+
+    def _init_ui(self):
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setSpacing(10)
+
+        # Queue Management Buttons (Left side)
+        self.btn_add_files = QPushButton("➕ Add Images", self)
+        self.btn_add_files.clicked.connect(self.add_images_clicked.emit)
+        layout.addWidget(self.btn_add_files)
+
+        self.btn_add_folder = QPushButton("📁 Add Folder", self)
+        self.btn_add_folder.clicked.connect(self.add_folder_clicked.emit)
+        layout.addWidget(self.btn_add_folder)
+
+        self.btn_remove = QPushButton("🗑️ Remove Selected", self)
+        self.btn_remove.clicked.connect(self.remove_selected_clicked.emit)
+        layout.addWidget(self.btn_remove)
+
+        self.btn_clear = QPushButton("Clear Queue", self)
+        self.btn_clear.clicked.connect(self.clear_queue_clicked.emit)
+        layout.addWidget(self.btn_clear)
+
+        layout.addStretch()
+
+        # Lifecycle Execution Buttons (Right side)
+        self.btn_stop = QPushButton("⏹ Stop", self)
+        self.btn_stop.setObjectName("dangerButton")
+        self.btn_stop.setEnabled(False)
+        self.btn_stop.clicked.connect(self.stop_clicked.emit)
+        layout.addWidget(self.btn_stop)
+
+        self.btn_start = QPushButton("🚀 Start Upscaling", self)
+        self.btn_start.setObjectName("primaryButton")
+        self.btn_start.setEnabled(False)
+        self.btn_start.clicked.connect(self.start_clicked.emit)
+        layout.addWidget(self.btn_start)
+
+    def set_processing_state(self, is_processing: bool):
+        """Toggles button availability based on active processing state."""
+        self.btn_add_files.setEnabled(not is_processing)
+        self.btn_add_folder.setEnabled(not is_processing)
+        self.btn_remove.setEnabled(not is_processing)
+        self.btn_clear.setEnabled(not is_processing)
+        self.btn_start.setEnabled(not is_processing)
+        self.btn_stop.setEnabled(is_processing)
