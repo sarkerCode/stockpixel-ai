@@ -156,3 +156,33 @@ def test_vector_dialog_initialization(qapp, circle_image: Image.Image, tmp_path:
     assert dialog.trace_result is not None
     assert dialog.trace_result.curve_count >= 1
     assert "Paths (Contours):" in dialog.lbl_stats.text()
+
+
+def test_vector_dialog_slider_updates(qapp, circle_image: Image.Image, tmp_path: Path):
+    """Verifies slider adjustments trigger debounced async trace worker cleanly."""
+    img_path = tmp_path / "test_vector2.png"
+    circle_image.save(img_path)
+
+    item = ImageItem(
+        path=img_path,
+        filename=img_path.name,
+        width=100,
+        height=100,
+        file_size_bytes=img_path.stat().st_size,
+        image_format="PNG",
+    )
+
+    dialog = VectorDialog(item)
+    dialog.slider_thresh.setValue(140)
+    assert dialog.lbl_thresh_val.text() == "140"
+    assert dialog._debounce_timer.isActive()
+
+    # Trigger debounce timer and wait for worker
+    dialog._debounce_timer.timeout.emit()
+    if dialog._trace_worker and dialog._trace_worker.isRunning():
+        dialog._trace_worker.wait(3000)
+    qapp.processEvents()
+
+    assert dialog.trace_result is not None
+    assert dialog.btn_export_eps.isEnabled()
+

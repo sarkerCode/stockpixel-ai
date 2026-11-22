@@ -24,6 +24,7 @@ class BatchConfig:
     scale_factor: int = DEFAULT_UPSCALE_FACTOR
     output_format: str = DEFAULT_OUTPUT_FORMAT
     output_dir: Path = DEFAULT_OUTPUT_DIR
+    save_in_source_folder: bool = True
     mode: str = DEFAULT_PROCESSING_MODE
     model_name: Optional[str] = None
     clean_background: bool = True
@@ -61,6 +62,7 @@ class BatchProcessor:
             scale_factor=cfg.scale_factor,
             output_format=cfg.output_format,
             output_dir=cfg.output_dir,
+            save_in_source_folder=cfg.save_in_source_folder,
             mode=cfg.mode,
             model_name=cfg.model_name,
             clean_background=cfg.clean_background,

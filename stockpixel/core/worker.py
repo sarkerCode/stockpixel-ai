@@ -45,6 +45,7 @@ class BatchWorker(QThread):
         scale_factor: int = 2,
         output_format: str = "PNG",
         output_dir: Optional[Path] = None,
+        save_in_source_folder: bool = True,
         mode: str = DEFAULT_PROCESSING_MODE,
         model_name: Optional[str] = None,
         clean_background: bool = True,
@@ -60,6 +61,7 @@ class BatchWorker(QThread):
             scale_factor: Multiplier (2 or 4).
             output_format: Destination format ('JPG', 'PNG', 'JPG + PNG').
             output_dir: Destination folder path.
+            save_in_source_folder: If True, save each image into its own source directory.
             mode: Processing mode ('Line Art', 'Silhouette', 'Illustration').
             model_name: Optional override for ONNX model name.
             clean_background: Whether to apply background purification.
@@ -73,6 +75,7 @@ class BatchWorker(QThread):
         self.scale_factor = scale_factor
         self.output_format = output_format
         self.output_dir = Path(output_dir) if output_dir else Path.cwd()
+        self.save_in_source_folder = save_in_source_folder
         self.mode = mode
         self.clean_background = clean_background
 
@@ -179,11 +182,18 @@ class BatchWorker(QThread):
                         clean_background=self.clean_background,
                     )
 
-                    # 5. Export to disk
+                    # 5. Export to disk (use image source folder if configured)
+                    target_out_dir = (
+                        item.path.parent
+                        if self.save_in_source_folder
+                        else self.output_dir
+                    )
+                    target_out_dir.mkdir(parents=True, exist_ok=True)
+
                     saved_paths = ImageExporter.export_image(
                         image=upscaled,
                         original_path=item.path,
-                        output_dir=self.output_dir,
+                        output_dir=target_out_dir,
                         output_format=self.output_format,
                         jpeg_quality=self.jpeg_quality,
                         metadata=metadata,

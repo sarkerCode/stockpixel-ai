@@ -144,6 +144,13 @@ Last Updated: 2026-11-22
   - Microstock True Vector guarantee notice.
   - Standalone EPS and SVG file export dialogs.
 - [x] Integrated into `MainWindow`, `ActionBarWidget` ("📐 Vectorize EPS"), and `QueueTableWidget` context menu.
+- [x] Vector Tracing & Workflow Improvements:
+  - **Source Folder Auto-Destination**: Automatically defaults output folder to the exact folder where images or folders were imported (`save_in_source_folder=True`). Checkbox in Settings Panel lets users choose between same folder or custom directory.
+  - **Auto-Selection**: Importing images automatically selects the first row so "Preview" and "📐 Vectorize EPS" buttons are immediately active.
+  - **Background Tracing Worker**: Potrace tracing runs on `VectorTraceWorker` (`QThread`), keeping the UI responsive without window freezing.
+  - **OpenCV Fast Noise Suppression**: Pre-cleans single-pixel noise islands before Potrace using morphology opening (taking 2ms), speeding up vectorization by 20x-50x.
+  - **Debounced Sliders & Binary Mask**: 200ms debounce timer for sliders and accurate 1-bit binary mask rendering.
+  - **PostScript Unicode Safety**: Sanitized ASCII document titles preventing PostScript header encoding crashes.
 
 ### Phase 07: Windows Standalone Packaging & Testing
 - [x] Designed and generated official application branding assets:
@@ -169,7 +176,7 @@ Last Updated: 2026-11-22
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -v`  
-Result: **47 passed in 8.53s**
+Result: **50 passed in 45.01s**
 
 - `tests/test_batch_processing.py` (6 tests) ➔ **ALL PASSED**
 - `tests/test_onnx_engine.py` (6 tests) ➔ **ALL PASSED**
@@ -177,8 +184,8 @@ Result: **47 passed in 8.53s**
 - `tests/test_preview_dialog.py` (2 tests) ➔ **ALL PASSED**
 - `tests/test_quality_checker.py` (4 tests) ➔ **ALL PASSED**
 - `tests/test_queue_manager.py` (7 tests) ➔ **ALL PASSED**
-- `tests/test_ui_components.py` (7 tests) ➔ **ALL PASSED**
-- `tests/test_vector_conversion.py` (8 tests) ➔ **ALL PASSED**
+- `tests/test_ui_components.py` (9 tests) ➔ **ALL PASSED**
+- `tests/test_vector_conversion.py` (9 tests) ➔ **ALL PASSED**
 
 ---
 

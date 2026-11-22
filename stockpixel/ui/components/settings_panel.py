@@ -1,6 +1,7 @@
 """Settings panel component for upscale factor, output format, and target folder."""
 
 from pathlib import Path
+from typing import Optional
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -107,9 +108,19 @@ class SettingsPanel(QFrame):
 
         # 4. Output Folder Selector
         folder_layout = QVBoxLayout()
-        folder_layout.setSpacing(4)
+        folder_layout.setSpacing(6)
 
-        lbl_folder = QLabel("Output Destination:", self)
+        self.chk_same_folder = QCheckBox(
+            "Save in same folder as source image (Original Folder)", self
+        )
+        self.chk_same_folder.setChecked(True)
+        self.chk_same_folder.setToolTip(
+            "Automatically saves upscaled images into the same folder as each source image."
+        )
+        self.chk_same_folder.toggled.connect(self._on_same_folder_toggled)
+        folder_layout.addWidget(self.chk_same_folder)
+
+        lbl_folder = QLabel("Custom Output Destination:", self)
         lbl_folder.setObjectName("labelSecondary")
         folder_layout.addWidget(lbl_folder)
 
@@ -119,24 +130,49 @@ class SettingsPanel(QFrame):
         self.edit_output_dir = QLineEdit(self)
         self.edit_output_dir.setText(str(DEFAULT_OUTPUT_DIR))
         self.edit_output_dir.setPlaceholderText("Select destination directory...")
+        self.edit_output_dir.setEnabled(False)
         folder_input_layout.addWidget(self.edit_output_dir, stretch=1)
 
         self.btn_browse = QPushButton("Browse...", self)
+        self.btn_browse.setEnabled(False)
         self.btn_browse.clicked.connect(self._browse_directory)
         folder_input_layout.addWidget(self.btn_browse)
 
         folder_layout.addLayout(folder_input_layout)
         main_layout.addLayout(folder_layout)
 
+        self._last_source_folder: Optional[Path] = None
+        self._custom_output_dir: Path = DEFAULT_OUTPUT_DIR
+
+    def _on_same_folder_toggled(self, checked: bool):
+        """Toggles between saving in source image directory vs custom folder."""
+        self.edit_output_dir.setEnabled(not checked)
+        self.btn_browse.setEnabled(not checked)
+        if checked:
+            if self._last_source_folder:
+                self.edit_output_dir.setText(str(self._last_source_folder))
+            else:
+                self.edit_output_dir.setText("(Same as source image folder)")
+        else:
+            self.edit_output_dir.setText(str(self._custom_output_dir))
+
+    def set_source_folder(self, folder: Path):
+        """Automatically updates the recorded source folder from imported files/folder."""
+        self._last_source_folder = Path(folder)
+        if self.chk_same_folder.isChecked():
+            self.edit_output_dir.setText(str(folder))
+            self.output_dir_changed.emit(str(folder))
+
     def _browse_directory(self):
         current_dir = self.edit_output_dir.text().strip()
-        if not current_dir or not Path(current_dir).exists():
-            current_dir = str(Path.home())
+        if not current_dir or not Path(current_dir).exists() or current_dir.startswith("("):
+            current_dir = str(self._custom_output_dir or Path.home())
 
         selected_dir = QFileDialog.getExistingDirectory(
             self, "Select Output Folder", current_dir
         )
         if selected_dir:
+            self._custom_output_dir = Path(selected_dir)
             self.edit_output_dir.setText(selected_dir)
             self.output_dir_changed.emit(selected_dir)
 
@@ -163,6 +199,18 @@ class SettingsPanel(QFrame):
         # Select ONNX model based on denoise selection
         model_name = "noise1_scale2x" if denoise else "scale2x"
 
+        save_in_source = self.chk_same_folder.isChecked()
+        out_text = self.edit_output_dir.text().strip()
+
+        if save_in_source and self._last_source_folder:
+            out_dir = self._last_source_folder
+        elif out_text and not out_text.startswith("("):
+            out_dir = Path(out_text)
+        elif self._custom_output_dir:
+            out_dir = self._custom_output_dir
+        else:
+            out_dir = DEFAULT_OUTPUT_DIR
+
         return {
             "mode": mode,
             "model_name": model_name,
@@ -170,7 +218,8 @@ class SettingsPanel(QFrame):
             "format": self.combo_format.currentText(),
             "clean_background": self.chk_clean_bg.isChecked(),
             "denoise": denoise,
-            "output_dir": Path(self.edit_output_dir.text().strip() or DEFAULT_OUTPUT_DIR),
+            "save_in_source_folder": save_in_source,
+            "output_dir": out_dir,
         }
 
     def set_enabled(self, enabled: bool):
@@ -180,5 +229,7 @@ class SettingsPanel(QFrame):
         self.combo_format.setEnabled(enabled)
         self.chk_clean_bg.setEnabled(enabled)
         self.chk_denoise.setEnabled(enabled)
-        self.edit_output_dir.setEnabled(enabled)
-        self.btn_browse.setEnabled(enabled)
+        self.chk_same_folder.setEnabled(enabled)
+        is_custom = enabled and not self.chk_same_folder.isChecked()
+        self.edit_output_dir.setEnabled(is_custom)
+        self.btn_browse.setEnabled(is_custom)

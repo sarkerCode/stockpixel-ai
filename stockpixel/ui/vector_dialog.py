@@ -3,8 +3,8 @@
 from pathlib import Path
 from typing import Optional
 from PIL import Image
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QColor, QFont, QPixmap
+from PySide6.QtCore import QByteArray, QThread, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPixmap
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -40,6 +40,51 @@ from stockpixel.vector.eps_exporter import EpsExporter
 from stockpixel.vector.potrace_wrapper import PotraceTracer, VectorTraceResult
 
 
+class VectorTraceWorker(QThread):
+    """Background thread executing Potrace vector tracing without freezing the GUI."""
+
+    finished = Signal(object, int, object)  # VectorTraceResult, actual_threshold, binary_img
+    error = Signal(str)
+
+    def __init__(
+        self,
+        image: Image.Image,
+        threshold: int,
+        turdsize: int,
+        alphamax: float,
+        use_otsu: bool,
+        invert: bool,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.image = image
+        self.threshold = threshold
+        self.turdsize = turdsize
+        self.alphamax = alphamax
+        self.use_otsu = use_otsu
+        self.invert = invert
+
+    def run(self):
+        try:
+            _, binary_img, actual_thresh = prepare_binary_bitmap(
+                image=self.image,
+                threshold=self.threshold,
+                invert=self.invert,
+                use_otsu=self.use_otsu,
+            )
+            result = PotraceTracer.trace(
+                image=self.image,
+                threshold=self.threshold,
+                turdsize=self.turdsize,
+                alphamax=self.alphamax,
+                use_otsu=self.use_otsu,
+                invert=self.invert,
+            )
+            self.finished.emit(result, actual_thresh, binary_img)
+        except Exception as e:
+            self.error.emit(str(e))
+
+
 class VectorDialog(QDialog):
     """Interactive dialog for thresholding, Potrace vector tracing, and true EPS export."""
 
@@ -63,9 +108,14 @@ class VectorDialog(QDialog):
         self.binary_preview_pixmap: Optional[QPixmap] = None
         self.zoom_factor: float = 1.0
 
+        self._trace_worker: Optional[VectorTraceWorker] = None
+        self._debounce_timer = QTimer(self)
+        self._debounce_timer.setSingleShot(True)
+        self._debounce_timer.timeout.connect(self._run_vector_trace_async)
+
         self._load_source_image()
         self._init_ui()
-        self._run_vector_trace()
+        self._run_vector_trace_sync()
 
     def _load_source_image(self):
         """Loads source PIL Image for tracing."""
@@ -118,7 +168,7 @@ class VectorDialog(QDialog):
 
         self.chk_invert = QCheckBox("Invert Artwork Polarity", self)
         self.chk_invert.setToolTip("Swap black foreground and white background.")
-        self.chk_invert.toggled.connect(self._run_vector_trace)
+        self.chk_invert.toggled.connect(self._on_settings_modified)
         thresh_layout.addWidget(self.chk_invert)
 
         left_layout.addWidget(grp_thresh)
@@ -135,9 +185,7 @@ class VectorDialog(QDialog):
         self.slider_speckle = QSlider(Qt.Horizontal, self)
         self.slider_speckle.setRange(0, 25)
         self.slider_speckle.setValue(2)
-        self.slider_speckle.valueChanged.connect(
-            lambda v: self.lbl_speckle_val.setText(f"{v} px")
-        )
+        self.slider_speckle.valueChanged.connect(self._on_speckle_slider_changed)
         speckle_row.addWidget(QLabel("Noise Suppress (Despeckle):", self))
         speckle_row.addWidget(self.slider_speckle, stretch=1)
         speckle_row.addWidget(self.lbl_speckle_val)
@@ -150,16 +198,14 @@ class VectorDialog(QDialog):
         self.slider_smooth = QSlider(Qt.Horizontal, self)
         self.slider_smooth.setRange(0, 134)
         self.slider_smooth.setValue(100)
-        self.slider_smooth.valueChanged.connect(
-            lambda v: self.lbl_smooth_val.setText(f"{v / 100.0:.2f}")
-        )
+        self.slider_smooth.valueChanged.connect(self._on_smooth_slider_changed)
         smooth_row.addWidget(QLabel("Corner Smoothness:", self))
         smooth_row.addWidget(self.slider_smooth, stretch=1)
         smooth_row.addWidget(self.lbl_smooth_val)
         tune_layout.addLayout(smooth_row)
 
         self.btn_retrace = QPushButton("🔄 Re-trace Vector Paths", self)
-        self.btn_retrace.clicked.connect(self._run_vector_trace)
+        self.btn_retrace.clicked.connect(self._run_vector_trace_async)
         tune_layout.addWidget(self.btn_retrace)
 
         left_layout.addWidget(grp_tune)
@@ -273,15 +319,25 @@ class VectorDialog(QDialog):
 
     def _on_thresh_slider_changed(self, val: int):
         self.lbl_thresh_val.setText(str(val))
-        # Re-trace on release or value change
-        self._run_vector_trace()
+        self._debounce_timer.start(200)
+
+    def _on_speckle_slider_changed(self, val: int):
+        self.lbl_speckle_val.setText(f"{val} px")
+        self._debounce_timer.start(200)
+
+    def _on_smooth_slider_changed(self, val: int):
+        self.lbl_smooth_val.setText(f"{val / 100.0:.2f}")
+        self._debounce_timer.start(200)
 
     def _on_otsu_toggled(self, checked: bool):
         self.slider_thresh.setEnabled(not checked)
-        self._run_vector_trace()
+        self._run_vector_trace_async()
 
-    def _run_vector_trace(self):
-        """Executes Potrace vectorization with current GUI parameter values."""
+    def _on_settings_modified(self):
+        self._run_vector_trace_async()
+
+    def _run_vector_trace_sync(self):
+        """Runs initial trace synchronously so properties are ready immediately."""
         if not self.loaded_image:
             return
 
@@ -292,27 +348,13 @@ class VectorDialog(QDialog):
         alphamax = self.slider_smooth.value() / 100.0
 
         try:
-            # 1. Update binary preview
             _, binary_img, actual_thresh = prepare_binary_bitmap(
                 image=self.loaded_image,
                 threshold=thresh,
                 invert=invert,
                 use_otsu=use_otsu,
             )
-            if use_otsu:
-                self.lbl_thresh_val.setText(f"{actual_thresh} (Otsu)")
-
-            # Render binary preview pixmap
-            bin_data = binary_img.convert("RGBA").tobytes("raw", "RGBA")
-            qimg = QPixmap(str(self.source_path))  # fallback
-            self.lbl_binary_preview.setPixmap(
-                QPixmap.fromImage(
-                    QPixmap(str(self.source_path)).toImage()
-                )
-            )
-
-            # 2. Vector Trace
-            self.trace_result = PotraceTracer.trace(
+            result = PotraceTracer.trace(
                 image=self.loaded_image,
                 threshold=thresh,
                 turdsize=turdsize,
@@ -320,31 +362,103 @@ class VectorDialog(QDialog):
                 use_otsu=use_otsu,
                 invert=invert,
             )
-
-            # 3. Update Statistics
-            self.lbl_stats.setText(
-                f"Paths (Contours): <b>{self.trace_result.curve_count}</b><br>"
-                f"Total Segments: <b>{self.trace_result.segment_count}</b><br>"
-                f"Dimensions: <b>{self.trace_result.width} × {self.trace_result.height}</b><br>"
-                f"Fill Rule: <b>Even-Odd (Holes Preserved)</b>"
-            )
-
-            # 4. Render Live SVG in QSvgWidget
-            svg_bytes = QByteArray(self.trace_result.svg_data.encode("utf-8"))
-            self.svg_widget.load(svg_bytes)
-            self.svg_widget.resize(
-                min(800, self.trace_result.width),
-                min(800, self.trace_result.height),
-            )
-
-            self.btn_export_eps.setEnabled(True)
-            self.btn_export_svg.setEnabled(True)
-
+            self._on_trace_finished(result, actual_thresh, binary_img)
         except Exception as e:
-            logger.error(f"Vector tracing failed: {e}", exc_info=True)
-            self.lbl_stats.setText(f"<span style='color:{COLOR_ERROR};'>Tracing error: {e}</span>")
-            self.btn_export_eps.setEnabled(False)
-            self.btn_export_svg.setEnabled(False)
+            self._on_trace_error(str(e))
+
+    def _run_vector_trace_async(self):
+        """Runs vector tracing in the background to keep the UI completely responsive."""
+        if not self.loaded_image:
+            return
+
+        if self._trace_worker and self._trace_worker.isRunning():
+            self._trace_worker.terminate()
+            self._trace_worker.wait(500)
+
+        self.lbl_stats.setText("⏳ Tracing vector contours... please wait.")
+        self.btn_export_eps.setEnabled(False)
+        self.btn_export_svg.setEnabled(False)
+
+        thresh = self.slider_thresh.value()
+        use_otsu = self.chk_otsu.isChecked()
+        invert = self.chk_invert.isChecked()
+        turdsize = self.slider_speckle.value()
+        alphamax = self.slider_smooth.value() / 100.0
+
+        self._trace_worker = VectorTraceWorker(
+            image=self.loaded_image,
+            threshold=thresh,
+            turdsize=turdsize,
+            alphamax=alphamax,
+            use_otsu=use_otsu,
+            invert=invert,
+            parent=self,
+        )
+        self._trace_worker.finished.connect(self._on_trace_finished)
+        self._trace_worker.error.connect(self._on_trace_error)
+        self._trace_worker.start()
+
+    def _on_trace_finished(
+        self, result: VectorTraceResult, actual_thresh: int, binary_img: Image.Image
+    ):
+        """Updates GUI components when vector tracing finishes."""
+        self.trace_result = result
+        if self.chk_otsu.isChecked():
+            self.lbl_thresh_val.setText(f"{actual_thresh} (Otsu)")
+
+        # 1. Render actual binary preview mask
+        try:
+            gray_img = binary_img.convert("L")
+            qimg = QImage(
+                gray_img.tobytes(),
+                gray_img.width,
+                gray_img.height,
+                gray_img.width,
+                QImage.Format_Grayscale8,
+            )
+            pix = QPixmap.fromImage(qimg)
+            self.lbl_binary_preview.setPixmap(
+                pix.scaled(
+                    min(700, gray_img.width),
+                    min(700, gray_img.height),
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation,
+                )
+            )
+        except Exception as e:
+            logger.warning(f"Could not render binary preview pixmap: {e}")
+
+        # 2. Update Statistics
+        self.lbl_stats.setText(
+            f"Paths (Contours): <b>{result.curve_count}</b><br>"
+            f"Total Segments: <b>{result.segment_count}</b><br>"
+            f"Dimensions: <b>{result.width} × {result.height}</b><br>"
+            f"Fill Rule: <b>Even-Odd (Holes Preserved)</b>"
+        )
+
+        # 3. Render Live SVG in QSvgWidget
+        svg_bytes = QByteArray(result.svg_data.encode("utf-8"))
+        self.svg_widget.load(svg_bytes)
+        self.svg_widget.setFixedSize(
+            min(700, result.width),
+            min(700, result.height),
+        )
+
+        self.btn_export_eps.setEnabled(True)
+        self.btn_export_svg.setEnabled(True)
+
+    def _on_trace_error(self, err_msg: str):
+        """Displays error message if tracing fails."""
+        logger.error(f"Vector tracing failed: {err_msg}")
+        self.lbl_stats.setText(
+            f"<span style='color:{COLOR_ERROR};'>Tracing error: {err_msg}</span>"
+        )
+        self.btn_export_eps.setEnabled(False)
+        self.btn_export_svg.setEnabled(False)
+
+    def _run_vector_trace(self):
+        """Legacy helper calling synchronous or asynchronous trace."""
+        self._run_vector_trace_async()
 
     def _on_export_eps(self):
         """Exports the active vector paths as a True Vector EPS file."""
@@ -405,3 +519,18 @@ class VectorDialog(QDialog):
                 )
             except Exception as e:
                 QMessageBox.critical(self, "Export Error", f"Failed to save SVG:\n{e}")
+
+    def closeEvent(self, event):
+        """Ensures worker thread is cleanly shut down when dialog closes."""
+        if self._trace_worker and self._trace_worker.isRunning():
+            self._trace_worker.terminate()
+            self._trace_worker.wait(500)
+        event.accept()
+
+    def reject(self):
+        """Ensures worker thread is cleanly shut down on escape/close."""
+        if self._trace_worker and self._trace_worker.isRunning():
+            self._trace_worker.terminate()
+            self._trace_worker.wait(500)
+        super().reject()
+

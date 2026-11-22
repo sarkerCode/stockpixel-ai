@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, "Select Folder Containing Images")
         if folder:
             dir_path = Path(folder)
+            self.settings_panel.set_source_folder(dir_path)
             added, failed = self.queue_manager.add_directory(dir_path)
             self._handle_add_result(added, failed)
 
@@ -117,6 +118,11 @@ class MainWindow(QMainWindow):
 
     def _process_added_paths(self, paths: List[Path]):
         """Expands directories or adds direct files to the queue."""
+        if paths:
+            first_p = paths[0]
+            source_folder = first_p if first_p.is_dir() else first_p.parent
+            self.settings_panel.set_source_folder(source_folder)
+
         all_file_paths: List[Path] = []
         for p in paths:
             if p.is_dir():
@@ -133,6 +139,8 @@ class MainWindow(QMainWindow):
         """Refreshes the table and reports skipped/failed files."""
         if added:
             self._refresh_queue_table()
+            if self.queue_table.rowCount() > 0:
+                self.queue_table.selectRow(0)
 
         if failed and not added:
             # If all failed or duplicates, notify user cleanly
@@ -199,6 +207,8 @@ class MainWindow(QMainWindow):
         self.action_bar.btn_start.setEnabled(has_items)
         self.action_bar.btn_clear.setEnabled(has_items)
         self.action_bar.btn_remove.setEnabled(has_items)
+        self.action_bar.btn_preview.setEnabled(has_items)
+        self.action_bar.btn_vectorize.setEnabled(has_items)
 
         if has_items:
             self.progress_section.update_status(f"{total_items} image(s) ready in queue.")
@@ -207,12 +217,15 @@ class MainWindow(QMainWindow):
 
     def _on_table_selection_changed(self):
         """Updates preview and vectorize button states based on current row selection."""
-        selected = len(self.queue_table.selectionModel().selectedRows()) > 0
-        self.action_bar.set_selection_actions_enabled(selected)
+        has_items = len(self.queue_manager) > 0
+        self.action_bar.set_selection_actions_enabled(has_items)
 
     def _on_preview_clicked(self):
-        """Opens PreviewDialog for the currently selected row."""
+        """Opens PreviewDialog for the currently selected row (or first row)."""
         selected_rows = [i.row() for i in self.queue_table.selectionModel().selectedRows()]
+        if not selected_rows and len(self.queue_manager) > 0:
+            selected_rows = [0]
+            self.queue_table.selectRow(0)
         if selected_rows:
             self._on_preview_row(selected_rows[0])
 
@@ -224,8 +237,11 @@ class MainWindow(QMainWindow):
             dialog.exec()
 
     def _on_vectorize_clicked(self):
-        """Opens VectorDialog for the currently selected row."""
+        """Opens VectorDialog for the currently selected row (or first row)."""
         selected_rows = [i.row() for i in self.queue_table.selectionModel().selectedRows()]
+        if not selected_rows and len(self.queue_manager) > 0:
+            selected_rows = [0]
+            self.queue_table.selectRow(0)
         if selected_rows:
             self._on_vectorize_row(selected_rows[0])
 
@@ -298,6 +314,7 @@ class MainWindow(QMainWindow):
             scale_factor=settings["scale"],
             output_format=settings["format"],
             output_dir=out_dir,
+            save_in_source_folder=settings.get("save_in_source_folder", True),
             mode=settings.get("mode", "Line Art"),
             model_name=settings.get("model_name"),
             clean_background=settings.get("clean_background", True),

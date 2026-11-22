@@ -42,7 +42,9 @@ class EpsExporter:
         if output_path.suffix.lower() != ".eps":
             output_path = output_path.with_suffix(".eps")
 
-        doc_title = title or output_path.stem
+        # Ensure ASCII-safe title for PostScript DSC comments
+        raw_title = title or output_path.stem
+        doc_title = "".join(c if ord(c) < 128 else "_" for c in raw_title)
         w = trace_result.width
         h = trace_result.height
 
@@ -97,7 +99,7 @@ class EpsExporter:
             f"%%EOF\n"
         )
 
-        output_path.write_text(eps_content, encoding="ascii")
+        output_path.write_text(eps_content, encoding="utf-8")
         logger.info(
             f"Exported True Vector EPS: {output_path.name} "
             f"({w}x{h}, {trace_result.curve_count} paths, {trace_result.segment_count} segments)"

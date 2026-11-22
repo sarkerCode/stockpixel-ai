@@ -145,3 +145,41 @@ def test_main_window_start_and_stop_batch(qapp, temp_image_files, tmp_path: Path
     assert window.worker.is_cancelled()
     window.worker.wait(10000)
     assert not window.worker.isRunning()
+
+
+def test_settings_panel_source_folder_sync(qapp, tmp_path: Path):
+    """Verifies that SettingsPanel automatically defaults to source folder."""
+    panel = SettingsPanel()
+    assert panel.chk_same_folder.isChecked()
+    assert not panel.edit_output_dir.isEnabled()
+
+    src_dir = tmp_path / "MyDrawings"
+    src_dir.mkdir()
+    panel.set_source_folder(src_dir)
+
+    settings = panel.get_settings()
+    assert settings["save_in_source_folder"] is True
+    assert settings["output_dir"] == src_dir
+    assert panel.edit_output_dir.text() == str(src_dir)
+
+    # When unchecked, allows custom folder
+    panel.chk_same_folder.setChecked(False)
+    assert panel.edit_output_dir.isEnabled()
+    assert panel.btn_browse.isEnabled()
+
+
+def test_main_window_auto_select_row_and_actions(qapp, temp_image_files):
+    """Verifies row 0 is auto-selected on import and actions are enabled."""
+    window = MainWindow()
+    assert not window.action_bar.btn_preview.isEnabled()
+    assert not window.action_bar.btn_vectorize.isEnabled()
+
+    # Import files
+    window._process_added_paths(temp_image_files)
+
+    # Actions are now enabled and row 0 is selected
+    assert window.action_bar.btn_preview.isEnabled()
+    assert window.action_bar.btn_vectorize.isEnabled()
+    assert window.queue_table.currentRow() == 0
+    assert window.settings_panel._last_source_folder == temp_image_files[0].parent
+
