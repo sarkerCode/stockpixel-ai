@@ -17,6 +17,36 @@ from stockpixel.config import (
     COLOR_TEXT_SECONDARY,
 )
 
+# Dedicated stylesheet for popup context menus (right-click on the image queue).
+# Without this, QMenu inherits the transparent QWidget background and renders with
+# an unreadable / mismatched native color combination.
+CONTEXT_MENU_STYLESHEET = f"""
+QMenu {{
+    background-color: {COLOR_SURFACE};
+    color: {COLOR_TEXT_PRIMARY};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 8px;
+    padding: 6px 0px;
+}}
+QMenu::item {{
+    background-color: transparent;
+    color: {COLOR_TEXT_PRIMARY};
+    padding: 9px 28px 9px 16px;
+}}
+QMenu::item:selected {{
+    background-color: #E0F2FE;
+    color: {COLOR_TEXT_PRIMARY};
+}}
+QMenu::item:disabled {{
+    color: #94A3B8;
+}}
+QMenu::separator {{
+    height: 1px;
+    background-color: {COLOR_BORDER};
+    margin: 4px 8px;
+}}
+"""
+
 APPLICATION_STYLESHEET = f"""
 /* Global Reset and Typography */
 QWidget {{
@@ -254,4 +284,7 @@ QScrollBar::handle:horizontal:hover {{
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
     width: 0px;
 }}
+
+/* Right-click context menus */
+{CONTEXT_MENU_STYLESHEET}
 """

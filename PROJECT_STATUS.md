@@ -175,17 +175,17 @@ Last Updated: 2026-11-22
 ## 5. Automated Test Suite Results
 
 Test runner: `pytest` in `.venv`  
-Command: `.\.venv\Scripts\python.exe -m pytest -v`  
-Result: **50 passed in 45.01s**
+Command: `.\.venv\Scripts\python.exe -m pytest -q`
+Result: **53 passed in 12.52s**
 
 - `tests/test_batch_processing.py` (6 tests) ➔ **ALL PASSED**
-- `tests/test_onnx_engine.py` (6 tests) ➔ **ALL PASSED**
+- `tests/test_onnx_engine.py` (7 tests) ➔ **ALL PASSED**
 - `tests/test_post_process.py` (7 tests) ➔ **ALL PASSED**
 - `tests/test_preview_dialog.py` (2 tests) ➔ **ALL PASSED**
 - `tests/test_quality_checker.py` (4 tests) ➔ **ALL PASSED**
 - `tests/test_queue_manager.py` (7 tests) ➔ **ALL PASSED**
 - `tests/test_ui_components.py` (9 tests) ➔ **ALL PASSED**
-- `tests/test_vector_conversion.py` (9 tests) ➔ **ALL PASSED**
+- `tests/test_vector_conversion.py` (11 tests) ➔ **ALL PASSED**
 
 ---
 
@@ -267,5 +267,34 @@ All planned project milestones (**Phase 00 through Phase 07**) are **100% COMPLE
 - [x] Application ready for production usage by microstock artists and contributors.
 - [x] Can be launched directly from source code: `python run.py`.
 - [x] Can be launched from standalone Windows executable: `dist\StockPixel-AI\StockPixel-AI.exe`.
-- [x] Automated regression tests: `pytest` (47/47 passed).
+- [x] Automated regression tests: `pytest` (53/53 passed).
 - Optional future enhancements: NSIS Windows installer setup (`.exe` setup wizard) or ZIP distribution packaging.
+
+---
+
+## 8. Vectorization Reliability Fixes (Post-Release)
+
+Real-world reproductions exposed that the True Vector EPS converter could produce empty
+paths or appear to hang on typical line art. Fixed on 2026-11-22:
+
+- [x] **Thin line art no longer erased** (`stockpixel/vector/potrace_wrapper.py`):
+  removed the 2x2 `MORPH_OPEN` despeckle pre-filter that eroded every 1px-wide stroke.
+  A 400x400 line grid now yields 124 contours instead of 0. Potrace's native
+  `turdsize` remains responsible for speckle suppression.
+- [x] **Large artwork downsampled before tracing** (`potrace_wrapper.py`, `eps_exporter.py`):
+  bitmaps beyond 2000 px are traced at reduced resolution and all Bezier control
+  points scaled back, so SVG `viewBox` / EPS `BoundingBox` stay at original size.
+  A 4000x4000 image now traces in ~3.5 s instead of taking minutes.
+- [x] **Initial vector trace is asynchronous** (`stockpixel/ui/vector_dialog.py`):
+  removed the synchronous startup trace that froze the Qt event loop for 20 s+
+  on upscaled artwork. Stale results are discarded via a generation token.
+- [x] **Safe thread shutdown**: replaced unsafe `QThread.terminate()` with cooperative
+  interruption (`requestInterruption()` / `wait()`).
+- [x] **Stable binary preview**: the `QImage` now retains its backing bytes buffer.
+- [x] **No more black frame on upscales** (`stockpixel/engine/waifu2x.py`): the tile
+  blend ramp no longer reaches zero weight at image borders.
+- [x] Added regression tests for thin strokes, downsampled coordinate scaling,
+  async dialog initialization, and border pixels (`test_vector_conversion.py`,
+  `test_onnx_engine.py`).
+- [x] Rebuilt the standalone bundle with `build.py` on 2026-11-23:
+  `dist\StockPixel-AI\StockPixel-AI.exe` (291 MB bundle, smoke test exit code 0).

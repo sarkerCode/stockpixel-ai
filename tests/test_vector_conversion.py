@@ -40,6 +40,28 @@ def transparent_shape_image(tmp_path: Path) -> Image.Image:
     return img
 
 
+@pytest.fixture
+def thin_line_image() -> Image.Image:
+    """Creates a 400x400 image made of 1px-wide strokes, like real line art."""
+    img = Image.new("RGB", (400, 400), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    for i in range(10, 390, 30):
+        draw.line([(i, 20), (i, 380)], fill=(0, 0, 0), width=1)
+        draw.line([(20, i), (380, i)], fill=(0, 0, 0), width=1)
+    return img
+
+
+def _wait_for_trace(dialog: VectorDialog, qapp) -> None:
+    """Waits for the background tracing worker and delivers its queued signals."""
+    for _ in range(4):
+        worker = dialog._trace_worker
+        if worker and worker.isRunning():
+            worker.wait(15000)
+        qapp.processEvents()
+        if dialog.trace_result is not None and dialog.btn_export_eps.isEnabled():
+            return
+
+
 def test_binarizer_thresholding(circle_image: Image.Image):
     """Verifies grayscale binarization and threshold calculation."""
     mask, preview, thresh = prepare_binary_bitmap(circle_image, threshold=128)
@@ -93,6 +115,31 @@ def test_potrace_tracer_donut_holes(donut_image: Image.Image):
     # A donut has at least 2 distinct curves (outer contour + inner hole)
     assert result.curve_count >= 2
     assert "M " in result.path_d
+
+
+def test_potrace_preserves_thin_line_art(thin_line_image: Image.Image):
+    """Regression: a 2x2 MORPH_OPEN pre-filter used to erase 1px strokes entirely."""
+    result = PotraceTracer.trace(thin_line_image, threshold=128, turdsize=2)
+    assert result.curve_count > 0
+    assert result.segment_count > 0
+
+
+def test_potrace_downsample_scales_paths_back(monkeypatch, tmp_path: Path):
+    """Large bitmaps are traced at reduced resolution but exported at original size."""
+    monkeypatch.setattr("stockpixel.vector.potrace_wrapper.MAX_TRACE_DIMENSION", 300)
+
+    img = Image.new("RGB", (600, 600), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse([100, 100, 500, 500], outline=(0, 0, 0), width=12)
+
+    result = PotraceTracer.trace(img, threshold=128, turdsize=2)
+    assert result.width == 600 and result.height == 600
+    assert result.scale_factor == pytest.approx(0.5)
+    assert result.curve_count >= 1
+    assert 'viewBox="0 0 600 600"' in result.svg_data
+
+    eps = EpsExporter.export_eps(result, tmp_path / "scaled.eps")
+    assert "%%BoundingBox: 0 0 600 600" in eps.read_text(encoding="ascii")
 
 
 def test_eps_exporter_true_vector(circle_image: Image.Image, tmp_path: Path):
@@ -150,6 +197,8 @@ def test_vector_dialog_initialization(qapp, circle_image: Image.Image, tmp_path:
     )
 
     dialog = VectorDialog(item)
+    _wait_for_trace(dialog, qapp)
+
     assert dialog.slider_thresh.value() == 128
     assert dialog.btn_export_eps.isEnabled()
     assert dialog.btn_export_svg.isEnabled()
@@ -173,15 +222,15 @@ def test_vector_dialog_slider_updates(qapp, circle_image: Image.Image, tmp_path:
     )
 
     dialog = VectorDialog(item)
+    _wait_for_trace(dialog, qapp)
+
     dialog.slider_thresh.setValue(140)
     assert dialog.lbl_thresh_val.text() == "140"
     assert dialog._debounce_timer.isActive()
 
-    # Trigger debounce timer and wait for worker
+    # Trigger debounce timer and wait for the follow-up worker
     dialog._debounce_timer.timeout.emit()
-    if dialog._trace_worker and dialog._trace_worker.isRunning():
-        dialog._trace_worker.wait(3000)
-    qapp.processEvents()
+    _wait_for_trace(dialog, qapp)
 
     assert dialog.trace_result is not None
     assert dialog.btn_export_eps.isEnabled()

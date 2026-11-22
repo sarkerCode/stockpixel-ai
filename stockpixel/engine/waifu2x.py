@@ -66,17 +66,20 @@ class Waifu2xUpscaler:
         if key in self._blend_window_cache:
             return self._blend_window_cache[key]
 
+        # The ramp must never reach zero: at the outer image border only a single
+        # tile contributes, so a zero weight there yields a 0/0 division during
+        # normalization and a black 1px frame around every upscaled image.
+        ramp_values = np.linspace(1.0 / overlap, 1.0, overlap, dtype=np.float32)
+
         win_h = np.ones(h, dtype=np.float32)
         if overlap > 0 and h > 2 * overlap:
-            ramp = np.linspace(0.0, 1.0, overlap, dtype=np.float32)
-            win_h[:overlap] = ramp
-            win_h[-overlap:] = ramp[::-1]
+            win_h[:overlap] = ramp_values
+            win_h[-overlap:] = ramp_values[::-1]
 
         win_w = np.ones(w, dtype=np.float32)
         if overlap > 0 and w > 2 * overlap:
-            ramp = np.linspace(0.0, 1.0, overlap, dtype=np.float32)
-            win_w[:overlap] = ramp
-            win_w[-overlap:] = ramp[::-1]
+            win_w[:overlap] = ramp_values
+            win_w[-overlap:] = ramp_values[::-1]
 
         window_2d = np.outer(win_h, win_w)[np.newaxis, np.newaxis, ...]
         self._blend_window_cache[key] = window_2d

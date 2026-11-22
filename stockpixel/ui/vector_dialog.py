@@ -66,6 +66,9 @@ class VectorTraceWorker(QThread):
 
     def run(self):
         try:
+            if self.isInterruptionRequested():
+                return
+
             _, binary_img, actual_thresh = prepare_binary_bitmap(
                 image=self.image,
                 threshold=self.threshold,
@@ -80,9 +83,13 @@ class VectorTraceWorker(QThread):
                 use_otsu=self.use_otsu,
                 invert=self.invert,
             )
+
+            if self.isInterruptionRequested():
+                return
             self.finished.emit(result, actual_thresh, binary_img)
         except Exception as e:
-            self.error.emit(str(e))
+            if not self.isInterruptionRequested():
+                self.error.emit(str(e))
 
 
 class VectorDialog(QDialog):
@@ -107,15 +114,20 @@ class VectorDialog(QDialog):
         self.trace_result: Optional[VectorTraceResult] = None
         self.binary_preview_pixmap: Optional[QPixmap] = None
         self.zoom_factor: float = 1.0
+        self._binary_bytes: Optional[bytes] = None
 
         self._trace_worker: Optional[VectorTraceWorker] = None
+        self._trace_generation: int = 0
+        self._pending_retrace: bool = False
         self._debounce_timer = QTimer(self)
         self._debounce_timer.setSingleShot(True)
         self._debounce_timer.timeout.connect(self._run_vector_trace_async)
 
         self._load_source_image()
         self._init_ui()
-        self._run_vector_trace_sync()
+        # Always trace in the background: Potrace on upscaled artwork can take many
+        # seconds and must never block the main Qt event loop.
+        self._run_vector_trace_async()
 
     def _load_source_image(self):
         """Loads source PIL Image for tracing."""
@@ -336,48 +348,23 @@ class VectorDialog(QDialog):
     def _on_settings_modified(self):
         self._run_vector_trace_async()
 
-    def _run_vector_trace_sync(self):
-        """Runs initial trace synchronously so properties are ready immediately."""
-        if not self.loaded_image:
-            return
-
-        thresh = self.slider_thresh.value()
-        use_otsu = self.chk_otsu.isChecked()
-        invert = self.chk_invert.isChecked()
-        turdsize = self.slider_speckle.value()
-        alphamax = self.slider_smooth.value() / 100.0
-
-        try:
-            _, binary_img, actual_thresh = prepare_binary_bitmap(
-                image=self.loaded_image,
-                threshold=thresh,
-                invert=invert,
-                use_otsu=use_otsu,
-            )
-            result = PotraceTracer.trace(
-                image=self.loaded_image,
-                threshold=thresh,
-                turdsize=turdsize,
-                alphamax=alphamax,
-                use_otsu=use_otsu,
-                invert=invert,
-            )
-            self._on_trace_finished(result, actual_thresh, binary_img)
-        except Exception as e:
-            self._on_trace_error(str(e))
-
     def _run_vector_trace_async(self):
         """Runs vector tracing in the background to keep the UI completely responsive."""
         if not self.loaded_image:
             return
 
         if self._trace_worker and self._trace_worker.isRunning():
-            self._trace_worker.terminate()
-            self._trace_worker.wait(500)
+            # Never kill a running thread. Queue the latest settings for a follow-up
+            # trace once the active worker has finished.
+            self._pending_retrace = True
+            return
 
+        self._trace_generation += 1
+        generation = self._trace_generation
         self.lbl_stats.setText("⏳ Tracing vector contours... please wait.")
         self.btn_export_eps.setEnabled(False)
         self.btn_export_svg.setEnabled(False)
+        self.btn_retrace.setEnabled(False)
 
         thresh = self.slider_thresh.value()
         use_otsu = self.chk_otsu.isChecked()
@@ -385,7 +372,7 @@ class VectorDialog(QDialog):
         turdsize = self.slider_speckle.value()
         alphamax = self.slider_smooth.value() / 100.0
 
-        self._trace_worker = VectorTraceWorker(
+        worker = VectorTraceWorker(
             image=self.loaded_image,
             threshold=thresh,
             turdsize=turdsize,
@@ -394,23 +381,51 @@ class VectorDialog(QDialog):
             invert=invert,
             parent=self,
         )
-        self._trace_worker.finished.connect(self._on_trace_finished)
-        self._trace_worker.error.connect(self._on_trace_error)
-        self._trace_worker.start()
+        self._trace_worker = worker
+        worker.finished.connect(
+            lambda result, actual_thresh, binary_img, gen=generation: (
+                self._on_trace_finished(result, actual_thresh, binary_img, gen)
+            )
+        )
+        worker.error.connect(self._on_trace_error)
+        worker.start()
+
+    def _stop_active_worker(self, timeout_ms: int = 5000) -> None:
+        """Cooperatively shuts down the active tracing worker without QThread.terminate()."""
+        worker = self._trace_worker
+        if not worker or not worker.isRunning():
+            return
+        worker.requestInterruption()
+        try:
+            worker.finished.disconnect()
+            worker.error.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        worker.wait(timeout_ms)
 
     def _on_trace_finished(
-        self, result: VectorTraceResult, actual_thresh: int, binary_img: Image.Image
+        self,
+        result: VectorTraceResult,
+        actual_thresh: int,
+        binary_img: Image.Image,
+        generation: Optional[int] = None,
     ):
         """Updates GUI components when vector tracing finishes."""
+        if generation is not None and generation != self._trace_generation:
+            return  # Ignore a stale result from a superseded trace.
+
         self.trace_result = result
+        self.btn_retrace.setEnabled(True)
         if self.chk_otsu.isChecked():
             self.lbl_thresh_val.setText(f"{actual_thresh} (Otsu)")
 
         # 1. Render actual binary preview mask
         try:
             gray_img = binary_img.convert("L")
+            # Keep the bytes alive for as long as QImage references the buffer.
+            self._binary_bytes = gray_img.tobytes()
             qimg = QImage(
-                gray_img.tobytes(),
+                self._binary_bytes,
                 gray_img.width,
                 gray_img.height,
                 gray_img.width,
@@ -447,6 +462,10 @@ class VectorDialog(QDialog):
         self.btn_export_eps.setEnabled(True)
         self.btn_export_svg.setEnabled(True)
 
+        if self._pending_retrace:
+            self._pending_retrace = False
+            self._run_vector_trace_async()
+
     def _on_trace_error(self, err_msg: str):
         """Displays error message if tracing fails."""
         logger.error(f"Vector tracing failed: {err_msg}")
@@ -455,9 +474,11 @@ class VectorDialog(QDialog):
         )
         self.btn_export_eps.setEnabled(False)
         self.btn_export_svg.setEnabled(False)
+        self.btn_retrace.setEnabled(True)
+        self._pending_retrace = False
 
     def _run_vector_trace(self):
-        """Legacy helper calling synchronous or asynchronous trace."""
+        """Legacy helper retained for callers that request an explicit re-trace."""
         self._run_vector_trace_async()
 
     def _on_export_eps(self):
@@ -522,15 +543,11 @@ class VectorDialog(QDialog):
 
     def closeEvent(self, event):
         """Ensures worker thread is cleanly shut down when dialog closes."""
-        if self._trace_worker and self._trace_worker.isRunning():
-            self._trace_worker.terminate()
-            self._trace_worker.wait(500)
+        self._stop_active_worker()
         event.accept()
 
     def reject(self):
         """Ensures worker thread is cleanly shut down on escape/close."""
-        if self._trace_worker and self._trace_worker.isRunning():
-            self._trace_worker.terminate()
-            self._trace_worker.wait(500)
+        self._stop_active_worker()
         super().reject()
 

@@ -112,6 +112,21 @@ def test_waifu2x_4x_upscale(line_art_image):
     upscaler.close()
 
 
+def test_tiled_upscale_has_no_black_border():
+    """Regression: a zero-weight blend ramp created a black 1px frame on tiled output."""
+    img = Image.new("RGB", (80, 80), (255, 255, 255))
+    ImageDraw.Draw(img).rectangle([20, 20, 60, 60], outline="black", width=2)
+
+    upscaler = Waifu2xUpscaler(model_name="scale2x", tile_size=40, tile_overlap=8)
+    result = np.asarray(upscaler.upscale(img, scale_factor=2))
+    upscaler.close()
+
+    border = np.concatenate(
+        [result[0].ravel(), result[-1].ravel(), result[:, 0].ravel(), result[:, -1].ravel()]
+    )
+    assert border.min() > 100  # Border must stay near-white, never pure black.
+
+
 def test_waifu2x_cancellation(line_art_image):
     """Verifies that is_cancelled interrupts the upscaling process promptly."""
     upscaler = Waifu2xUpscaler(model_name="scale2x", tile_size=32)

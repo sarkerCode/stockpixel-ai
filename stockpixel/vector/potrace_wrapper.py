@@ -1,14 +1,17 @@
 """Potrace vector tracing engine wrapping potracer for bitmap-to-vector path generation."""
 
-from dataclasses import dataclass, field
-from typing import List, Union
-import cv2
-import numpy as np
+from dataclasses import dataclass
+from typing import List, Tuple
 import potrace
 from PIL import Image
 
 from stockpixel.utils.logger import logger
 from stockpixel.vector.binarizer import prepare_binary_bitmap
+
+# Pure-Python potracer becomes impractically slow on full-resolution upscaled artwork.
+# Tracing is performed at a reduced working resolution and path coordinates are
+# scaled back to the original image dimensions when building SVG / EPS output.
+MAX_TRACE_DIMENSION = 2000
 
 
 @dataclass
@@ -22,10 +25,15 @@ class VectorTraceResult:
     segment_count: int
     path_d: str
     svg_data: str
+    scale_factor: float = 1.0
 
     @property
     def summary_str(self) -> str:
         return f"{self.curve_count} paths, {self.segment_count} segments ({self.width} × {self.height})"
+
+    def scaled_point(self, point) -> Tuple[float, float]:
+        """Maps a point traced at working resolution back to original image coordinates."""
+        return point.x * self.scale_factor, point.y * self.scale_factor
 
 
 class PotraceTracer:
@@ -61,25 +69,35 @@ class PotraceTracer:
         width, height = image.size
 
         # 1. Prepare 1-bit binary bitmap
-        mask, binary_preview, actual_threshold = prepare_binary_bitmap(
+        _, binary_preview, actual_threshold = prepare_binary_bitmap(
             image=image,
             threshold=threshold,
             invert=invert,
             use_otsu=use_otsu,
         )
 
-        # 2. Fast OpenCV noise suppression to prevent pure-Python potracer loop stalls
-        if turdsize >= 2 and min(width, height) > 100:
-            uint8_fg = mask.astype(np.uint8) * 255
-            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
-            cleaned_fg = cv2.morphologyEx(uint8_fg, cv2.MORPH_OPEN, kernel) > 128
-            preview_arr = np.full((height, width), 255, dtype=np.uint8)
-            preview_arr[cleaned_fg] = 0
-            trace_image = Image.fromarray(preview_arr, mode="L").convert("1")
-        else:
-            trace_image = binary_preview
+        # 2. Downsample very large bitmaps to a practical tracing resolution.
+        #    IMPORTANT: No morphological pre-filter is applied here. An earlier
+        #    implementation used a 2x2 MORPH_OPEN for despeckling, which eroded
+        #    1px-wide strokes entirely and produced EMPTY vector paths for line art.
+        #    Potrace's own `turdsize` already suppresses speckles without erasing
+        #    connected strokes, so the binary preview is passed through unchanged.
+        trace_image = binary_preview
+        scale_factor = 1.0
+        if max(width, height) > MAX_TRACE_DIMENSION:
+            scale_factor = MAX_TRACE_DIMENSION / max(width, height)
+            working_w = max(1, round(width * scale_factor))
+            working_h = max(1, round(height * scale_factor))
+            scaled = binary_preview.convert("L").resize(
+                (working_w, working_h), Image.Resampling.LANCZOS
+            )
+            trace_image = scaled.point(lambda value: 0 if value < 128 else 255).convert("1")
+            logger.info(
+                f"Downsampled bitmap for tracing: {width}x{height} -> "
+                f"{working_w}x{working_h} (scale={scale_factor:.4f})"
+            )
 
-        # 3. Run Potrace vector tracing
+        # 3. Run Potrace vector tracing (native despeckle via turdsize)
         bmp = potrace.Bitmap(trace_image)
         path = bmp.trace(
             turdsize=turdsize,
@@ -88,33 +106,36 @@ class PotraceTracer:
             opttolerance=opttolerance,
         )
 
-        # 3. Construct SVG path description string (d="...")
+        # 4. Construct SVG path description string, scaling points back to original size
+        def scaled_point(point) -> Tuple[float, float]:
+            return point.x * scale_factor, point.y * scale_factor
+
         svg_commands: List[str] = []
         total_segments = 0
 
         for curve in path:
-            start = curve.start_point
-            svg_commands.append(f"M {start.x:.2f} {start.y:.2f}")
+            start_x, start_y = scaled_point(curve.start_point)
+            svg_commands.append(f"M {start_x:.2f} {start_y:.2f}")
 
             for seg in curve:
                 total_segments += 1
                 if isinstance(seg, potrace.BezierSegment):
+                    c1x, c1y = scaled_point(seg.c1)
+                    c2x, c2y = scaled_point(seg.c2)
+                    ex, ey = scaled_point(seg.end_point)
                     svg_commands.append(
-                        f"C {seg.c1.x:.2f} {seg.c1.y:.2f} "
-                        f"{seg.c2.x:.2f} {seg.c2.y:.2f} "
-                        f"{seg.end_point.x:.2f} {seg.end_point.y:.2f}"
+                        f"C {c1x:.2f} {c1y:.2f} {c2x:.2f} {c2y:.2f} {ex:.2f} {ey:.2f}"
                     )
                 elif isinstance(seg, potrace.CornerSegment):
-                    svg_commands.append(
-                        f"L {seg.c.x:.2f} {seg.c.y:.2f} "
-                        f"L {seg.end_point.x:.2f} {seg.end_point.y:.2f}"
-                    )
+                    cx, cy = scaled_point(seg.c)
+                    ex, ey = scaled_point(seg.end_point)
+                    svg_commands.append(f"L {cx:.2f} {cy:.2f} L {ex:.2f} {ey:.2f}")
 
             svg_commands.append("Z")
 
         path_d = " ".join(svg_commands)
 
-        # 4. Generate standalone SVG document
+        # 5. Generate standalone SVG document at the original image dimensions
         svg_data = (
             f'<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -136,4 +157,5 @@ class PotraceTracer:
             segment_count=total_segments,
             path_d=path_d,
             svg_data=svg_data,
+            scale_factor=scale_factor,
         )

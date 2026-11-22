@@ -48,25 +48,28 @@ class EpsExporter:
         w = trace_result.width
         h = trace_result.height
 
-        # Build PostScript vector path instructions
+        # Build PostScript vector path instructions.
+        # Coordinates were traced at a reduced working resolution for large images,
+        # so scale them back to the original image dimensions defined in the BoundingBox.
         ps_commands: List[str] = []
+        scale = trace_result.scale_factor
 
         for curve in trace_result.curves:
-            start = curve.start_point
-            ps_commands.append(f"{start.x:.3f} {start.y:.3f} m")
+            start_x, start_y = trace_result.scaled_point(curve.start_point)
+            ps_commands.append(f"{start_x:.3f} {start_y:.3f} m")
 
             for seg in curve:
                 if isinstance(seg, potrace.BezierSegment):
+                    c1x, c1y = trace_result.scaled_point(seg.c1)
+                    c2x, c2y = trace_result.scaled_point(seg.c2)
+                    ex, ey = trace_result.scaled_point(seg.end_point)
                     ps_commands.append(
-                        f"{seg.c1.x:.3f} {seg.c1.y:.3f} "
-                        f"{seg.c2.x:.3f} {seg.c2.y:.3f} "
-                        f"{seg.end_point.x:.3f} {seg.end_point.y:.3f} c"
+                        f"{c1x:.3f} {c1y:.3f} {c2x:.3f} {c2y:.3f} {ex:.3f} {ey:.3f} c"
                     )
                 elif isinstance(seg, potrace.CornerSegment):
-                    ps_commands.append(
-                        f"{seg.c.x:.3f} {seg.c.y:.3f} l "
-                        f"{seg.end_point.x:.3f} {seg.end_point.y:.3f} l"
-                    )
+                    cx, cy = trace_result.scaled_point(seg.c)
+                    ex, ey = trace_result.scaled_point(seg.end_point)
+                    ps_commands.append(f"{cx:.3f} {cy:.3f} l {ex:.3f} {ey:.3f} l")
 
             ps_commands.append("h")  # closepath
 
