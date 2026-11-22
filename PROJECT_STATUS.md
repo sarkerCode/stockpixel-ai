@@ -16,7 +16,7 @@ Last Updated: 2026-11-22
 
 ## 2. Current Development Phase
 
-**Phase 05: Line Art Quality, Silhouette Optimization & Microstock Quality (COMPLETED) ➔ Ready for Phase 06: True Vector EPS Converter**
+**Phase 06: True Vector EPS Converter (COMPLETED) ➔ Ready for Phase 07: Windows Standalone Packaging & Testing**
 
 ---
 
@@ -30,8 +30,8 @@ Last Updated: 2026-11-22
 | **Phase 03** | AI Engine Integration (Waifu2x ONNX, CPU Inference, Tiling) | **Completed** | 2026-11-22 |
 | **Phase 04** | Batch Processing & Multi-Format Export (JPG, PNG) | **Completed** | 2026-11-22 |
 | **Phase 05** | Line Art Quality, Silhouette Optimization & Quality Check | **Completed** | 2026-11-22 |
-| **Phase 06** | True Vector EPS Converter (Potrace Integration) | **Next Up** | - |
-| **Phase 07** | Windows Packaging (PyInstaller standalone EXE) & Testing | Pending | - |
+| **Phase 06** | True Vector EPS Converter (Potrace Integration) | **Completed** | 2026-11-22 |
+| **Phase 07** | Windows Packaging (PyInstaller standalone EXE) & Testing | **Next Up** | - |
 
 ---
 
@@ -118,7 +118,32 @@ Last Updated: 2026-11-22
   - Zoom controls (Zoom In, Zoom Out, 100% Actual Size, Fit to Window).
   - Embedded Microstock Technical Quality Report tab with status badges and suggestions.
 - [x] Integrated Preview button and context menu in `MainWindow` and `QueueTableWidget`.
-- [x] Comprehensive automated test coverage (`tests/test_post_process.py`, `tests/test_quality_checker.py`, `tests/test_preview_dialog.py`).
+
+### Phase 06: True Vector EPS Converter
+- [x] Built bitmap binarizer (`stockpixel/vector/binarizer.py`):
+  - Manual cutoff threshold slider (1-254).
+  - Automatic bimodal cutoff via Otsu's method (`cv2.THRESH_OTSU`).
+  - RGBA transparency mask handling (transparent pixels mapped to white background).
+  - Invert polarity option (swap black foreground and white background).
+- [x] Built Potrace vectorization engine (`stockpixel/vector/potrace_wrapper.py`):
+  - Wraps Potrace algorithm generating genuine continuous Bezier curve segments.
+  - Despeckle / noise suppression parameter (`turdsize`).
+  - Corner smoothness parameter (`alphamax`).
+  - Redundant segment optimizer (`opticurve`).
+  - SVG document constructor with `fill-rule="evenodd"`.
+- [x] Built Adobe Illustrator-compatible EPS Exporter (`stockpixel/vector/eps_exporter.py`):
+  - Generates PostScript Language Level 2/3 True Vector EPS (`moveto`, `curveto`, `lineto`, `closepath`, `eofill`).
+  - Crucial architecture compliance: Contains genuine mathematical Bezier paths and **ZERO** embedded raster/JPEG bitmaps.
+  - Even-odd fill rule (`eofill`) renders enclosed holes, loops, and donut shapes correctly.
+  - PostScript coordinate system transformation (`0 height translate 1 -1 scale`).
+  - Full SVG document export support (`export_svg`).
+- [x] Built interactive Vector Converter Dialog (`stockpixel/ui/vector_dialog.py`):
+  - Live SVG rendering via native `QSvgWidget` inside a scrollable viewport.
+  - Real-time parameter sliders (threshold, despeckle, corner smoothness).
+  - Vector geometry statistics (contour paths, total segments, dimensions).
+  - Microstock True Vector guarantee notice.
+  - Standalone EPS and SVG file export dialogs.
+- [x] Integrated into `MainWindow`, `ActionBarWidget` ("📐 Vectorize EPS"), and `QueueTableWidget` context menu.
 
 ---
 
@@ -126,7 +151,7 @@ Last Updated: 2026-11-22
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -v`  
-Result: **39 passed in 8.08s**
+Result: **47 passed in 8.53s**
 
 - `tests/test_batch_processing.py` (6 tests) ➔ **ALL PASSED**
 - `tests/test_onnx_engine.py` (6 tests) ➔ **ALL PASSED**
@@ -135,6 +160,7 @@ Result: **39 passed in 8.08s**
 - `tests/test_quality_checker.py` (4 tests) ➔ **ALL PASSED**
 - `tests/test_queue_manager.py` (7 tests) ➔ **ALL PASSED**
 - `tests/test_ui_components.py` (7 tests) ➔ **ALL PASSED**
+- `tests/test_vector_conversion.py` (8 tests) ➔ **ALL PASSED**
 
 ---
 
@@ -156,6 +182,7 @@ StockPixel-AI/
 │   │   ├── __init__.py
 │   │   ├── main_window.py
 │   │   ├── preview_dialog.py
+│   │   ├── vector_dialog.py
 │   │   ├── styles.py
 │   │   └── components/
 │   │       ├── __init__.py
@@ -181,6 +208,11 @@ StockPixel-AI/
 │   │       ├── README.md
 │   │       ├── scale2x.onnx
 │   │       └── noise1_scale2x.onnx
+│   ├── vector/
+│   │   ├── __init__.py
+│   │   ├── binarizer.py
+│   │   ├── potrace_wrapper.py
+│   │   └── eps_exporter.py
 │   └── utils/
 │       ├── __init__.py
 │       └── logger.py
@@ -193,16 +225,16 @@ StockPixel-AI/
     ├── test_preview_dialog.py
     ├── test_quality_checker.py
     ├── test_queue_manager.py
-    └── test_ui_components.py
+    ├── test_ui_components.py
+    └── test_vector_conversion.py
 ```
 
 ---
 
 ## 7. Next Development Task
 
-**Phase 06: True Vector EPS Converter (Potrace Integration)**
-- Optional standalone vectorization module.
-- Grayscale thresholding and binary bitmap preparation.
-- Potrace integration for bitmap-to-vector path tracing (generating real vector paths, not embedded raster).
-- SVG intermediate generation and vector preview.
-- True EPS export compatible with Adobe Illustrator.
+**Phase 07: Windows Packaging (PyInstaller standalone EXE) & Final Verification**
+- Configure PyInstaller spec file bundling PySide6, ONNX Runtime, OpenCV headless, Waifu2x models, and Potrace.
+- Generate standalone single-folder / standalone Windows `.exe` bundle.
+- Test completely offline launch without Python installed.
+- Verify memory consumption strictly remains < 2 GB during batch upscaling and vector tracing.

@@ -24,6 +24,7 @@ class QueueTableWidget(QTableWidget):
     # Signal emitted when files are dropped onto the widget
     files_dropped = Signal(list)
     preview_requested = Signal(int)
+    vectorize_requested = Signal(int)
     open_folder_requested = Signal(int)
 
     COL_FILENAME = 0
@@ -73,6 +74,9 @@ class QueueTableWidget(QTableWidget):
 
         act_preview = menu.addAction("👁️ Preview & Microstock Quality Check")
         act_preview.triggered.connect(lambda: self.preview_requested.emit(row))
+
+        act_vectorize = menu.addAction("📐 Convert to True Vector EPS...")
+        act_vectorize.triggered.connect(lambda: self.vectorize_requested.emit(row))
 
         act_folder = menu.addAction("📁 Open Output Folder")
         act_folder.triggered.connect(lambda: self.open_folder_requested.emit(row))

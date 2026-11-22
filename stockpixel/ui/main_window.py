@@ -24,6 +24,7 @@ from stockpixel.ui.components.progress_section import ProgressSectionWidget
 from stockpixel.ui.components.queue_table import QueueTableWidget
 from stockpixel.ui.components.settings_panel import SettingsPanel
 from stockpixel.ui.preview_dialog import PreviewDialog
+from stockpixel.ui.vector_dialog import VectorDialog
 from stockpixel.utils.logger import logger
 
 
@@ -81,12 +82,14 @@ class MainWindow(QMainWindow):
         self.action_bar.remove_selected_clicked.connect(self._on_remove_selected)
         self.action_bar.clear_queue_clicked.connect(self._on_clear_queue)
         self.action_bar.preview_clicked.connect(self._on_preview_clicked)
+        self.action_bar.vectorize_clicked.connect(self._on_vectorize_clicked)
         self.action_bar.start_clicked.connect(self._on_start_upscaling)
         self.action_bar.stop_clicked.connect(self._on_stop_upscaling)
 
         # Queue Table Signals
         self.queue_table.files_dropped.connect(self._on_files_dropped)
         self.queue_table.preview_requested.connect(self._on_preview_row)
+        self.queue_table.vectorize_requested.connect(self._on_vectorize_row)
         self.queue_table.open_folder_requested.connect(self._on_open_folder_row)
         self.queue_table.itemSelectionChanged.connect(self._on_table_selection_changed)
 
@@ -203,9 +206,9 @@ class MainWindow(QMainWindow):
             self.progress_section.update_status("Queue is empty. Add or drag and drop images to begin.")
 
     def _on_table_selection_changed(self):
-        """Updates preview button state based on current row selection."""
+        """Updates preview and vectorize button states based on current row selection."""
         selected = len(self.queue_table.selectionModel().selectedRows()) > 0
-        self.action_bar.set_preview_enabled(selected)
+        self.action_bar.set_selection_actions_enabled(selected)
 
     def _on_preview_clicked(self):
         """Opens PreviewDialog for the currently selected row."""
@@ -218,6 +221,19 @@ class MainWindow(QMainWindow):
         if 0 <= row < len(self.queue_manager):
             item = self.queue_manager.items[row]
             dialog = PreviewDialog(item, self)
+            dialog.exec()
+
+    def _on_vectorize_clicked(self):
+        """Opens VectorDialog for the currently selected row."""
+        selected_rows = [i.row() for i in self.queue_table.selectionModel().selectedRows()]
+        if selected_rows:
+            self._on_vectorize_row(selected_rows[0])
+
+    def _on_vectorize_row(self, row: int):
+        """Opens True Vector EPS converter dialog for the given row."""
+        if 0 <= row < len(self.queue_manager):
+            item = self.queue_manager.items[row]
+            dialog = VectorDialog(item, self)
             dialog.exec()
 
     def _on_open_folder_row(self, row: int):

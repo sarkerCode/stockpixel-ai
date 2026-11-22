@@ -13,6 +13,7 @@ class ActionBarWidget(QWidget):
     remove_selected_clicked = Signal()
     clear_queue_clicked = Signal()
     preview_clicked = Signal()
+    vectorize_clicked = Signal()
     start_clicked = Signal()
     stop_clicked = Signal()
 
@@ -48,6 +49,12 @@ class ActionBarWidget(QWidget):
         self.btn_preview.clicked.connect(self.preview_clicked.emit)
         layout.addWidget(self.btn_preview)
 
+        self.btn_vectorize = QPushButton("📐 Vectorize EPS", self)
+        self.btn_vectorize.setEnabled(False)
+        self.btn_vectorize.setToolTip("Convert selected image to True Vector EPS using Potrace.")
+        self.btn_vectorize.clicked.connect(self.vectorize_clicked.emit)
+        layout.addWidget(self.btn_vectorize)
+
         layout.addStretch()
 
         # Lifecycle Execution Buttons (Right side)
@@ -70,9 +77,11 @@ class ActionBarWidget(QWidget):
         self.btn_remove.setEnabled(not is_processing)
         self.btn_clear.setEnabled(not is_processing)
         self.btn_preview.setEnabled(not is_processing)
+        self.btn_vectorize.setEnabled(not is_processing)
         self.btn_start.setEnabled(not is_processing)
         self.btn_stop.setEnabled(is_processing)
 
-    def set_preview_enabled(self, enabled: bool):
-        """Controls whether the Preview button is interactive."""
+    def set_selection_actions_enabled(self, enabled: bool):
+        """Controls whether selection-dependent buttons (Preview, Vectorize) are interactive."""
         self.btn_preview.setEnabled(enabled)
+        self.btn_vectorize.setEnabled(enabled)
