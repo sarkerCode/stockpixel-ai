@@ -112,6 +112,30 @@ def test_waifu2x_4x_upscale(line_art_image):
     upscaler.close()
 
 
+def test_waifu2x_5x_upscale(line_art_image):
+    """5x = two genuine neural passes (4x) + one final Lanczos resample to 5x."""
+    upscaler = Waifu2xUpscaler(model_name="scale2x", tile_size=128)
+    passes_seen = set()
+
+    def on_progress(curr, total, pass_idx, total_passes):
+        passes_seen.add(pass_idx)
+
+    upscaled = upscaler.upscale(
+        line_art_image, scale_factor=5, progress_callback=on_progress
+    )
+    assert upscaled.size == (400, 400)  # 80 * 5
+    assert passes_seen == {1, 2}  # Both neural passes ran
+    upscaler.close()
+
+
+def test_unsupported_scale_factor(line_art_image):
+    """Only 2x, 4x, and 5x are accepted."""
+    upscaler = Waifu2xUpscaler(model_name="scale2x", tile_size=128)
+    with pytest.raises(ValueError):
+        upscaler.upscale(line_art_image, scale_factor=3)
+    upscaler.close()
+
+
 def test_tiled_upscale_has_no_black_border():
     """Regression: a zero-weight blend ramp created a black 1px frame on tiled output."""
     img = Image.new("RGB", (80, 80), (255, 255, 255))

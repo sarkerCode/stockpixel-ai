@@ -172,19 +172,25 @@ class Waifu2xUpscaler:
         progress_callback: Optional[Callable[[int, int, int, int], None]] = None,
         is_cancelled: Optional[Callable[[], bool]] = None,
     ) -> Image.Image:
-        """Upscales an image by 2x or 4x.
+        """Upscales an image by 2x, 4x, or 5x.
+
+        The bundled ONNX model is strictly 2x. For the non-power-of-two 5x target,
+        two genuine neural passes produce 4x of AI-reconstructed detail, then a
+        single high-quality Lanczos resample covers the remaining 1.25x. The core
+        enlargement is always neural; the traditional filter is never presented
+        as AI upscaling.
 
         Args:
             image: PIL Image input.
-            scale_factor: Upscaling multiplier (2 or 4).
+            scale_factor: Upscaling multiplier (2, 4, or 5).
             progress_callback: Optional callback(current_tile, total_tiles, pass_idx, total_passes).
             is_cancelled: Optional callback returning True if cancellation was requested.
 
         Returns:
             Image.Image: Upscaled PIL Image.
         """
-        if scale_factor not in (2, 4):
-            raise ValueError(f"Unsupported scale factor: {scale_factor}. Must be 2 or 4.")
+        if scale_factor not in (2, 4, 5):
+            raise ValueError(f"Unsupported scale factor: {scale_factor}. Must be 2, 4, or 5.")
 
         total_passes = 1 if scale_factor == 2 else 2
 
@@ -201,8 +207,8 @@ class Waifu2xUpscaler:
                 tensor, progress_callback=pass1_progress, is_cancelled=is_cancelled
             )
 
-            # Pass 2 (if 4x requested)
-            if scale_factor == 4:
+            # Pass 2 (4x and 5x both need two genuine neural passes)
+            if scale_factor in (4, 5):
                 # Explicit garbage collection before pass 2
                 del tensor
                 gc.collect()
@@ -224,6 +230,17 @@ class Waifu2xUpscaler:
             # Clean up memory
             del final_tensor
             gc.collect()
+
+            if scale_factor == 5:
+                # Two neural passes have produced 4x. Cover the remaining 1.25x
+                # with one high-quality Lanczos resample (alpha included).
+                if is_cancelled and is_cancelled():
+                    raise InterruptedError("Upscaling cancelled by user.")
+                target_size = (image.width * scale_factor, image.height * scale_factor)
+                logger.info(
+                    f"Final 1.25x Lanczos resample: {result_pil.size} -> {target_size}"
+                )
+                result_pil = result_pil.resize(target_size, Image.Resampling.LANCZOS)
 
             return result_pil
 

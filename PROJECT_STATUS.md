@@ -316,3 +316,17 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
     default (tile 384 / overlap 8) **30.1 s** (~37% faster).
   - 1000×1000 → 2000×2000 @2x: **110.0 s** (old tile-128 baseline: 134.5 s).
   - Defaults updated in `config.py` (`DEFAULT_TILE_SIZE=384`, `DEFAULT_TILE_PAD=8`).
+
+---
+
+## 10. 5x Upscale Mode
+
+- [x] Added **5x** to `UPSCALE_FACTORS` (settings panel picks it up automatically).
+  The bundled ONNX model is strictly 2x, so 5x = two genuine neural passes (4x)
+  followed by one high-quality Lanczos resample for the remaining 1.25x. The core
+  enlargement stays neural; no traditional filter is presented as AI upscaling.
+- [x] Fixed `waifu2x.upscale()` so both neural passes run for 5x (previously gated
+  on `scale_factor == 4` only). Cancellation is checked before the final resample.
+- [x] Measured on target hardware: 300x300 → 1500x1500 at 5x in **76.7 s**.
+- [x] Added tests for 5x dimensions, both neural passes, and invalid factor rejection
+  (57 tests passing).
