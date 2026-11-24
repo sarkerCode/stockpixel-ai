@@ -376,3 +376,20 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
 - [x] Fixed a coordinate-scaling bug in downsampled monochrome tracing: traced
   coordinates were multiplied by the trace scale instead of divided by it.
 - [x] Added regression tests (66 total passing).
+
+---
+
+## 14. UX Polish & Speed Optimization
+
+- [x] Added subtle "Developed by sarkerCode" attribution below the header logo
+  (10 px, low-contrast secondary color — unobtrusive).
+- [x] Added keyboard shortcuts: `Ctrl+O` add images, `Ctrl+Shift+O` add folder,
+  `Delete` remove selected, `Ctrl+Return` start upscaling.
+- [x] Rebalanced the action bar into two rows so all button labels fit.
+- [x] **Blank-tile inference skip**: uniform near-white/near-black tiles are filled
+  directly instead of being sent through the ONNX model. Measured on 1000×1000:
+  sparse illustration **11.8 s** vs dense line art **76.6 s** (2x). Dense artwork
+  is unaffected; sparse vector/line art is ~6x faster.
+- [x] Verified batched ONNX inference gives no speedup (41.9 s vs 40.5 s for 4 tiles)
+  and deliberately did not add that complexity.
+- [x] Added regression tests (69 total passing).

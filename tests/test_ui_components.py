@@ -3,6 +3,8 @@
 import pytest
 from pathlib import Path
 from PIL import Image
+from PySide6.QtGui import QShortcut
+from PySide6.QtWidgets import QLabel
 
 from stockpixel.config import (
     APP_NAME,
@@ -75,6 +77,16 @@ def test_settings_panel_defaults(qapp):
     assert settings["clean_background"] is True
     assert settings["denoise"] is False
     assert settings["output_dir"] is not None
+
+
+def test_header_credit_and_shortcuts(qapp):
+    """Subtle attribution is shown and bulk shortcuts are registered."""
+    window = MainWindow()
+    credits = [label.text() for label in window.header.findChildren(QLabel)]
+    assert any("sarkerCode" in text for text in credits)
+
+    shortcuts = {s.key().toString() for s in window.findChildren(QShortcut)}
+    assert {"Ctrl+O", "Ctrl+Shift+O", "Del", "Ctrl+Return"} <= shortcuts
 
 
 def test_queue_table_columns_and_status(qapp):

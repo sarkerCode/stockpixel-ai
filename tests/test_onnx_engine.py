@@ -151,6 +151,28 @@ def test_tiled_upscale_has_no_black_border():
     assert border.min() > 100  # Border must stay near-white, never pure black.
 
 
+def test_blank_tiles_skip_inference():
+    """Uniform background tiles must not be sent through the neural network."""
+    img = Image.new("RGB", (160, 160), "white")
+    ImageDraw.Draw(img).rectangle([70, 70, 90, 90], fill="black")
+
+    upscaler = Waifu2xUpscaler(model_name="scale2x", tile_size=64, tile_overlap=8)
+    calls = []
+    original_run = upscaler.engine.run
+
+    def counted(tensor):
+        calls.append(1)
+        return original_run(tensor)
+
+    upscaler.engine.run = counted
+    output = upscaler.upscale(img, scale_factor=2)
+    upscaler.close()
+
+    # 3x3 tiled grid; most tiles are pure white and must be skipped.
+    assert 0 < len(calls) < 9
+    assert np.asarray(output)[0, 0].min() > 250
+
+
 def test_waifu2x_cancellation(line_art_image):
     """Verifies that is_cancelled interrupts the upscaling process promptly."""
     upscaler = Waifu2xUpscaler(model_name="scale2x", tile_size=32)

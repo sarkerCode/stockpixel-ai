@@ -138,7 +138,18 @@ class Waifu2xUpscaler:
                 w = min(self.tile_size, in_w - x)
 
                 tile = input_tensor[:, :, y : y + h, x : x + w]
-                tile_out = self._upscale_tile(tile)
+
+                # Skip neural inference for uniform background tiles. Vector art
+                # and line art usually have large empty areas; running the model
+                # on pure white/black tiles wastes most of the CPU time.
+                tile_min = float(tile.min())
+                tile_max = float(tile.max())
+                if tile_min >= 0.98:  # near-white background
+                    tile_out = np.ones((1, 3, h * 2, w * 2), dtype=np.float32)
+                elif tile_max <= 0.02:  # near-black background
+                    tile_out = np.zeros((1, 3, h * 2, w * 2), dtype=np.float32)
+                else:
+                    tile_out = self._upscale_tile(tile)
 
                 # Output region
                 out_y = y * 2

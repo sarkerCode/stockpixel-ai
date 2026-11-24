@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List, Optional
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
     QHeaderView,
@@ -98,6 +98,15 @@ class MainWindow(QMainWindow):
         self.queue_table.remove_bg_requested.connect(self._on_remove_bg_row)
         self.queue_table.open_folder_requested.connect(self._on_open_folder_row)
         self.queue_table.itemSelectionChanged.connect(self._on_table_selection_changed)
+
+        self._init_shortcuts()
+
+    def _init_shortcuts(self) -> None:
+        """Registers keyboard shortcuts for the most common bulk actions."""
+        QShortcut(QKeySequence("Ctrl+O"), self, activated=self._on_add_images)
+        QShortcut(QKeySequence("Ctrl+Shift+O"), self, activated=self._on_add_folder)
+        QShortcut(QKeySequence("Delete"), self, activated=self._on_remove_selected)
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._on_start_upscaling)
 
     def _on_add_images(self):
         """Handles file dialog selection for individual images."""

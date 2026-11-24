@@ -35,8 +35,14 @@ class HeaderWidget(QWidget):
         subtitle_label = QLabel(f"{APP_SUBTITLE} • v{APP_VERSION}", self)
         subtitle_label.setObjectName("headerSubtitle")
 
+        # Subtle attribution: small and low-contrast so it never competes with
+        # the application title or the primary actions.
+        credit_label = QLabel("Developed by sarkerCode", self)
+        credit_label.setStyleSheet("font-size: 10px; color: #94A3B8;")
+
         text_layout.addWidget(title_label)
         text_layout.addWidget(subtitle_label)
+        text_layout.addWidget(credit_label)
         layout.addLayout(text_layout)
 
         layout.addStretch()
