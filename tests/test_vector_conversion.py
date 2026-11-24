@@ -211,6 +211,7 @@ def test_vector_dialog_initialization(qapp, circle_image: Image.Image, tmp_path:
     assert dialog.trace_result is not None
     assert dialog.trace_result.curve_count >= 1
     assert "Paths (Contours):" in dialog.lbl_stats.text()
+    dialog._stop_active_worker()
 
 
 def test_vector_dialog_slider_updates(qapp, circle_image: Image.Image, tmp_path: Path):
@@ -240,4 +241,5 @@ def test_vector_dialog_slider_updates(qapp, circle_image: Image.Image, tmp_path:
 
     assert dialog.trace_result is not None
     assert dialog.btn_export_eps.isEnabled()
+    dialog._stop_active_worker()
 

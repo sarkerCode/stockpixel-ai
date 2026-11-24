@@ -1,7 +1,7 @@
 """Action buttons bar for queue manipulation and process lifecycle control."""
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 
 class ActionBarWidget(QWidget):
@@ -21,70 +21,85 @@ class ActionBarWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("actionBar")
         self._init_ui()
 
     def _init_ui(self):
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(10)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 4, 0, 4)
+        root.setSpacing(8)
 
-        # Queue Management Buttons (Left side)
+        # Row 1: queue management (left) + lifecycle actions (right)
+        queue_row = QHBoxLayout()
+        queue_row.setSpacing(8)
+
         self.btn_add_files = QPushButton("➕ Add Images", self)
         self.btn_add_files.clicked.connect(self.add_images_clicked.emit)
-        layout.addWidget(self.btn_add_files)
+        queue_row.addWidget(self.btn_add_files)
 
         self.btn_add_folder = QPushButton("📁 Add Folder", self)
         self.btn_add_folder.clicked.connect(self.add_folder_clicked.emit)
-        layout.addWidget(self.btn_add_folder)
-
-        self.btn_remove = QPushButton("🗑️ Remove Selected", self)
-        self.btn_remove.clicked.connect(self.remove_selected_clicked.emit)
-        layout.addWidget(self.btn_remove)
+        queue_row.addWidget(self.btn_add_folder)
 
         self.btn_clear = QPushButton("Clear Queue", self)
         self.btn_clear.clicked.connect(self.clear_queue_clicked.emit)
-        layout.addWidget(self.btn_clear)
+        queue_row.addWidget(self.btn_clear)
 
-        self.btn_preview = QPushButton("👁️ Preview", self)
-        self.btn_preview.setEnabled(False)
-        self.btn_preview.setToolTip("Open Before / After comparison & Microstock Quality report for selected image.")
-        self.btn_preview.clicked.connect(self.preview_clicked.emit)
-        layout.addWidget(self.btn_preview)
+        queue_row.addStretch()
 
-        self.btn_vectorize = QPushButton("📐 Vectorize EPS", self)
-        self.btn_vectorize.setEnabled(False)
-        self.btn_vectorize.setToolTip("Convert selected image to True Vector EPS using Potrace.")
-        self.btn_vectorize.clicked.connect(self.vectorize_clicked.emit)
-        layout.addWidget(self.btn_vectorize)
-
-        self.btn_color_vectorize = QPushButton("🎨 Vectorize Color", self)
-        self.btn_color_vectorize.setEnabled(False)
-        self.btn_color_vectorize.setToolTip(
-            "Trace flat-color artwork into genuine multi-color vector EPS/SVG."
-        )
-        self.btn_color_vectorize.clicked.connect(self.color_vectorize_clicked.emit)
-        layout.addWidget(self.btn_color_vectorize)
-
-        self.btn_remove_bg = QPushButton("🪄 Remove BG", self)
-        self.btn_remove_bg.setEnabled(False)
-        self.btn_remove_bg.setToolTip("Remove a uniform background and export transparent PNG.")
-        self.btn_remove_bg.clicked.connect(self.remove_bg_clicked.emit)
-        layout.addWidget(self.btn_remove_bg)
-
-        layout.addStretch()
-
-        # Lifecycle Execution Buttons (Right side)
         self.btn_stop = QPushButton("⏹ Stop", self)
         self.btn_stop.setObjectName("dangerButton")
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self.stop_clicked.emit)
-        layout.addWidget(self.btn_stop)
+        queue_row.addWidget(self.btn_stop)
 
         self.btn_start = QPushButton("🚀 Start Upscaling", self)
         self.btn_start.setObjectName("primaryButton")
         self.btn_start.setEnabled(False)
         self.btn_start.clicked.connect(self.start_clicked.emit)
-        layout.addWidget(self.btn_start)
+        queue_row.addWidget(self.btn_start)
+
+        # Row 2: image tools
+        tools_row = QHBoxLayout()
+        tools_row.setSpacing(8)
+
+        self.btn_remove = QPushButton("🗑️ Remove", self)
+        self.btn_remove.setToolTip("Remove selected images from the queue.")
+        self.btn_remove.clicked.connect(self.remove_selected_clicked.emit)
+        tools_row.addWidget(self.btn_remove)
+
+        self.btn_preview = QPushButton("👁️ Preview", self)
+        self.btn_preview.setEnabled(False)
+        self.btn_preview.setToolTip(
+            "Open Before / After comparison & Microstock Quality report for selected image."
+        )
+        self.btn_preview.clicked.connect(self.preview_clicked.emit)
+        tools_row.addWidget(self.btn_preview)
+
+        self.btn_vectorize = QPushButton("📐 Vectorize EPS", self)
+        self.btn_vectorize.setEnabled(False)
+        self.btn_vectorize.setToolTip("Convert selected image to True Vector EPS using Potrace.")
+        self.btn_vectorize.clicked.connect(self.vectorize_clicked.emit)
+        tools_row.addWidget(self.btn_vectorize)
+
+        self.btn_color_vectorize = QPushButton("🎨 Color Vector", self)
+        self.btn_color_vectorize.setEnabled(False)
+        self.btn_color_vectorize.setToolTip(
+            "Trace flat-color artwork into genuine multi-color vector EPS/SVG."
+        )
+        self.btn_color_vectorize.clicked.connect(self.color_vectorize_clicked.emit)
+        tools_row.addWidget(self.btn_color_vectorize)
+
+        self.btn_remove_bg = QPushButton("🪄 Remove BG", self)
+        self.btn_remove_bg.setEnabled(False)
+        self.btn_remove_bg.setToolTip("Remove a uniform background and export transparent PNG.")
+        self.btn_remove_bg.clicked.connect(self.remove_bg_clicked.emit)
+        tools_row.addWidget(self.btn_remove_bg)
+
+        tools_row.addStretch()
+
+        root.addLayout(queue_row)
+        root.addLayout(tools_row)
 
     def set_processing_state(self, is_processing: bool):
         """Toggles button availability based on active processing state."""

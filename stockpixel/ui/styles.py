@@ -133,7 +133,7 @@ QPushButton {{
     color: {COLOR_TEXT_PRIMARY};
     border: 1px solid {COLOR_BORDER};
     border-radius: 6px;
-    padding: 7px 16px;
+    padding: 7px 10px;
     font-weight: 600;
     min-height: 18px;
 }}
@@ -151,6 +151,12 @@ QPushButton:disabled {{
     background-color: #F8FAFC;
     color: #94A3B8;
     border-color: #E2E8F0;
+}}
+
+/* Action bar keeps all ten labels fully visible on two rows */
+QWidget#actionBar QPushButton {{
+    font-size: 12px;
+    padding: 6px 8px;
 }}
 
 /* Primary Action Button */

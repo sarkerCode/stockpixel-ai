@@ -70,6 +70,7 @@ def test_background_dialog_initialization(qapp, tmp_path: Path):
     assert dialog.result_image is not None
     assert dialog.result_image.mode == "RGBA"
     assert dialog.btn_export.isEnabled()
+    dialog._stop_worker()
 
 
 def test_background_batch_button_enabled_for_queue(qapp, tmp_path: Path):

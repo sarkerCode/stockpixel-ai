@@ -78,3 +78,4 @@ def test_color_vector_dialog(qapp, color_image: Image.Image, tmp_path: Path):
     assert dialog.result is not None
     assert dialog.btn_eps.isEnabled()
     assert dialog.btn_svg.isEnabled()
+    dialog._stop_worker()
