@@ -355,7 +355,10 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
 - [x] Built `BackgroundDialog` with tolerance/feather/GrabCut controls, async worker,
   live checkerboard preview and transparent PNG export.
 - [x] Integrated into Action Bar ("🪄 Remove BG"), MainWindow, and queue right-click menu.
-- [x] Added regression tests (62 total passing).
+- [x] Added **bulk background removal**: "📦 Remove BG from All in Queue..." button with
+  a sequential batch worker that exports transparent PNGs for every queued image
+  with progress reporting.
+- [x] Added regression tests (67 total passing).
 
 ---
 

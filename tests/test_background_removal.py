@@ -4,7 +4,7 @@ import numpy as np
 from pathlib import Path
 from PIL import Image, ImageDraw
 
-from stockpixel.core.queue_manager import ImageItem
+from stockpixel.core.queue_manager import ImageItem, QueueManager
 from stockpixel.engine.background_remover import detect_background_color, remove_background
 from stockpixel.ui.background_dialog import BackgroundDialog
 
@@ -70,3 +70,24 @@ def test_background_dialog_initialization(qapp, tmp_path: Path):
     assert dialog.result_image is not None
     assert dialog.result_image.mode == "RGBA"
     assert dialog.btn_export.isEnabled()
+
+
+def test_background_batch_button_enabled_for_queue(qapp, tmp_path: Path):
+    """Bulk removal is offered when more than one image is queued."""
+    manager = QueueManager()
+    for name in ("a.png", "b.png"):
+        path = tmp_path / name
+        Image.new("RGB", (60, 60), "white").save(path)
+        manager.add_file(path)
+
+    dialog = BackgroundDialog(manager.items[0], manager)
+    for _ in range(4):
+        worker = dialog._worker
+        if worker and worker.isRunning():
+            worker.wait(15000)
+        qapp.processEvents()
+        if dialog.result_image is not None:
+            break
+
+    assert dialog.btn_bulk.isEnabled()
+    dialog._stop_worker()

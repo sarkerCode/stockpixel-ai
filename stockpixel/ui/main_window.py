@@ -289,7 +289,7 @@ class MainWindow(QMainWindow):
         """Opens the Background Removal dialog for the given row."""
         if 0 <= row < len(self.queue_manager):
             item = self.queue_manager.items[row]
-            dialog = BackgroundDialog(item, self)
+            dialog = BackgroundDialog(item, self.queue_manager, self)
             dialog.exec()
 
     def _on_open_folder_row(self, row: int):

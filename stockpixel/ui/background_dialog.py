@@ -1,7 +1,7 @@
 """Offline Background Removal dialog with live preview and transparent PNG export."""
 
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Tuple
 from PIL import Image
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
@@ -20,8 +20,9 @@ from PySide6.QtWidgets import (
 )
 
 from stockpixel.config import COLOR_BORDER, COLOR_ERROR, COLOR_TEXT_SECONDARY
-from stockpixel.core.queue_manager import ImageItem
+from stockpixel.core.queue_manager import ImageItem, QueueManager
 from stockpixel.engine.background_remover import remove_background
+from stockpixel.engine.image_utils import load_image
 from stockpixel.utils.logger import logger
 
 
@@ -65,12 +66,68 @@ class BackgroundRemovalWorker(QThread):
                 self.error.emit(str(exc))
 
 
+class BackgroundBatchWorker(QThread):
+    """Sequentially removes backgrounds from many queued images into PNG files."""
+
+    progress = Signal(int, int, str)
+    finished = Signal(int, int)  # exported, failed
+
+    def __init__(
+        self,
+        jobs: List[Tuple[Path, str]],
+        output_dir: Path,
+        tolerance: int,
+        feather: int,
+        use_grabcut: bool,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.jobs = jobs
+        self.output_dir = Path(output_dir)
+        self.tolerance = tolerance
+        self.feather = feather
+        self.use_grabcut = use_grabcut
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self):
+        exported = 0
+        failed = 0
+        total = len(self.jobs)
+        try:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            for index, (path, label) in enumerate(self.jobs, start=1):
+                if self._cancelled:
+                    break
+                self.progress.emit(index, total, label)
+                try:
+                    image, _ = load_image(path)
+                    result = remove_background(
+                        image,
+                        tolerance=self.tolerance,
+                        feather=self.feather,
+                        use_grabcut=self.use_grabcut,
+                    )
+                    stem = Path(label).stem
+                    result.save(self.output_dir / f"{stem}_nobg.png", format="PNG", optimize=True)
+                    exported += 1
+                    del image, result
+                except Exception as exc:
+                    failed += 1
+                    logger.error(f"Background batch failed for {label}: {exc}")
+        finally:
+            self.finished.emit(exported, failed)
+
+
 class BackgroundDialog(QDialog):
     """Interactive dialog for removing image backgrounds and exporting transparent PNG."""
 
-    def __init__(self, item: ImageItem, parent=None):
+    def __init__(self, item: ImageItem, queue_manager: Optional[QueueManager] = None, parent=None):
         super().__init__(parent)
         self.item = item
+        self.queue_manager = queue_manager
         self.setWindowTitle(f"StockPixel AI - Background Removal: {item.filename}")
         self.resize(900, 680)
         self.setMinimumSize(760, 520)
@@ -86,6 +143,7 @@ class BackgroundDialog(QDialog):
         self.result_image: Optional[Image.Image] = None
         self._preview_bytes: Optional[bytes] = None
         self._worker: Optional[BackgroundRemovalWorker] = None
+        self._batch_worker: Optional[BackgroundBatchWorker] = None
         self._generation = 0
         self._pending = False
 
@@ -176,6 +234,18 @@ class BackgroundDialog(QDialog):
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self._on_export)
         form.addWidget(self.btn_export)
+
+        self.btn_bulk = QPushButton("📦 Remove BG from All in Queue...", self)
+        self.btn_bulk.setEnabled(bool(self.queue_manager and len(self.queue_manager) > 1))
+        self.btn_bulk.setToolTip("Batch-export transparent PNGs for every queued image.")
+        self.btn_bulk.clicked.connect(self._on_bulk)
+        form.addWidget(self.btn_bulk)
+
+        self.lbl_bulk = QLabel("", self)
+        self.lbl_bulk.setObjectName("labelSecondary")
+        self.lbl_bulk.setWordWrap(True)
+        form.addWidget(self.lbl_bulk)
+
         form.addStretch()
 
         columns.addWidget(controls, stretch=1)
@@ -330,10 +400,66 @@ class BackgroundDialog(QDialog):
         except Exception as exc:
             QMessageBox.critical(self, "Export Error", f"Failed to save PNG:\n{exc}")
 
+    def _on_bulk(self):
+        if not self.queue_manager:
+            return
+        output_dir = QFileDialog.getExistingDirectory(
+            self, "Select Folder for Batch Background Removal"
+        )
+        if not output_dir:
+            return
+
+        jobs: List[Tuple[Path, str]] = []
+        for item in self.queue_manager.items:
+            source = item.path
+            if item.output_paths:
+                for path in item.output_paths:
+                    if path.exists():
+                        source = path
+                        break
+            if source.exists():
+                jobs.append((source, source.name))
+        if not jobs:
+            QMessageBox.information(self, "Batch Background", "No valid images in the queue.")
+            return
+
+        worker = BackgroundBatchWorker(
+            jobs=jobs,
+            output_dir=Path(output_dir),
+            tolerance=self.slider_tol.value(),
+            feather=self.slider_feather.value(),
+            use_grabcut=self.chk_grabcut.isChecked(),
+            parent=self,
+        )
+        self._batch_worker = worker
+        self.btn_bulk.setEnabled(False)
+        worker.progress.connect(
+            lambda current, total, label: self.lbl_bulk.setText(
+                f"⏳ {current}/{total}: {label}"
+            )
+        )
+        worker.finished.connect(self._on_batch_finished)
+        worker.start()
+
+    def _on_batch_finished(self, exported: int, failed: int):
+        self.btn_bulk.setEnabled(True)
+        self.lbl_bulk.setText(f"✅ Batch complete: {exported} PNGs saved, {failed} failed.")
+        QMessageBox.information(
+            self,
+            "Batch Background Removal Complete",
+            f"Exported {exported} transparent PNG(s).\nFailed: {failed}",
+        )
+
     def closeEvent(self, event):
         self._stop_worker()
+        if self._batch_worker and self._batch_worker.isRunning():
+            self._batch_worker.cancel()
+            self._batch_worker.wait(5000)
         event.accept()
 
     def reject(self):
         self._stop_worker()
+        if self._batch_worker and self._batch_worker.isRunning():
+            self._batch_worker.cancel()
+            self._batch_worker.wait(5000)
         super().reject()
