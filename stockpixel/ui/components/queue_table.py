@@ -26,6 +26,8 @@ class QueueTableWidget(QTableWidget):
     files_dropped = Signal(list)
     preview_requested = Signal(int)
     vectorize_requested = Signal(int)
+    color_vectorize_requested = Signal(int)
+    remove_bg_requested = Signal(int)
     open_folder_requested = Signal(int)
 
     COL_FILENAME = 0
@@ -79,6 +81,12 @@ class QueueTableWidget(QTableWidget):
 
         act_vectorize = menu.addAction("📐 Convert to True Vector EPS...")
         act_vectorize.triggered.connect(lambda: self.vectorize_requested.emit(row))
+
+        act_color_vector = menu.addAction("🎨 Convert to Color Vector EPS...")
+        act_color_vector.triggered.connect(lambda: self.color_vectorize_requested.emit(row))
+
+        act_remove_bg = menu.addAction("🪄 Remove Background (PNG)")
+        act_remove_bg.triggered.connect(lambda: self.remove_bg_requested.emit(row))
 
         act_folder = menu.addAction("📁 Open Output Folder")
         act_folder.triggered.connect(lambda: self.open_folder_requested.emit(row))

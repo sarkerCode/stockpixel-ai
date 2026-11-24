@@ -33,7 +33,7 @@ class VectorTraceResult:
 
     def scaled_point(self, point) -> Tuple[float, float]:
         """Maps a point traced at working resolution back to original image coordinates."""
-        return point.x * self.scale_factor, point.y * self.scale_factor
+        return point.x / self.scale_factor, point.y / self.scale_factor
 
 
 class PotraceTracer:
@@ -108,7 +108,9 @@ class PotraceTracer:
 
         # 4. Construct SVG path description string, scaling points back to original size
         def scaled_point(point) -> Tuple[float, float]:
-            return point.x * scale_factor, point.y * scale_factor
+            # Traced at working resolution; divide by the trace scale to return
+            # to the original image coordinate space.
+            return point.x / scale_factor, point.y / scale_factor
 
         svg_commands: List[str] = []
         total_segments = 0

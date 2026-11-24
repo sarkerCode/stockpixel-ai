@@ -120,6 +120,18 @@ def test_optimize_illustration_conservative():
     assert arr[30, 30, 0] == 70
 
 
+def test_color_vector_preserves_flat_colors():
+    """Color Vector mode cleans the background without touching saturated fills."""
+    img = Image.new("RGB", (60, 60), (250, 250, 250))
+    ImageDraw.Draw(img).rectangle([10, 10, 50, 50], fill=(220, 30, 40))
+
+    result = apply_mode_post_processing(img, mode="Color Vector")
+    arr = np.array(result)
+
+    assert (arr[0, 0] == [255, 255, 255]).all()
+    assert (arr[30, 30] == [220, 30, 40]).all()
+
+
 def test_one_line_art_preserves_fine_strokes():
     """One Line Art mode must not crush thin anti-aliased AI-generated strokes."""
     img = Image.new("RGB", (60, 60), (248, 248, 248))

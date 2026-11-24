@@ -138,6 +138,12 @@ def test_potrace_downsample_scales_paths_back(monkeypatch, tmp_path: Path):
     assert result.curve_count >= 1
     assert 'viewBox="0 0 600 600"' in result.svg_data
 
+    # Coordinates must be mapped back UP to the original 600x600 space.
+    import re
+
+    coords = [float(v) for v in re.findall(r"-?\d+\.\d+", result.path_d)]
+    assert max(coords) > 400  # filled ellipse reached x/y≈500 in the original
+
     eps = EpsExporter.export_eps(result, tmp_path / "scaled.eps")
     assert "%%BoundingBox: 0 0 600 600" in eps.read_text(encoding="ascii")
 

@@ -14,6 +14,8 @@ class ActionBarWidget(QWidget):
     clear_queue_clicked = Signal()
     preview_clicked = Signal()
     vectorize_clicked = Signal()
+    color_vectorize_clicked = Signal()
+    remove_bg_clicked = Signal()
     start_clicked = Signal()
     stop_clicked = Signal()
 
@@ -55,6 +57,20 @@ class ActionBarWidget(QWidget):
         self.btn_vectorize.clicked.connect(self.vectorize_clicked.emit)
         layout.addWidget(self.btn_vectorize)
 
+        self.btn_color_vectorize = QPushButton("🎨 Vectorize Color", self)
+        self.btn_color_vectorize.setEnabled(False)
+        self.btn_color_vectorize.setToolTip(
+            "Trace flat-color artwork into genuine multi-color vector EPS/SVG."
+        )
+        self.btn_color_vectorize.clicked.connect(self.color_vectorize_clicked.emit)
+        layout.addWidget(self.btn_color_vectorize)
+
+        self.btn_remove_bg = QPushButton("🪄 Remove BG", self)
+        self.btn_remove_bg.setEnabled(False)
+        self.btn_remove_bg.setToolTip("Remove a uniform background and export transparent PNG.")
+        self.btn_remove_bg.clicked.connect(self.remove_bg_clicked.emit)
+        layout.addWidget(self.btn_remove_bg)
+
         layout.addStretch()
 
         # Lifecycle Execution Buttons (Right side)
@@ -78,6 +94,8 @@ class ActionBarWidget(QWidget):
         self.btn_clear.setEnabled(not is_processing)
         self.btn_preview.setEnabled(not is_processing)
         self.btn_vectorize.setEnabled(not is_processing)
+        self.btn_color_vectorize.setEnabled(not is_processing)
+        self.btn_remove_bg.setEnabled(not is_processing)
         self.btn_start.setEnabled(not is_processing)
         self.btn_stop.setEnabled(is_processing)
 
@@ -85,3 +103,5 @@ class ActionBarWidget(QWidget):
         """Controls whether selection-dependent buttons (Preview, Vectorize) are interactive."""
         self.btn_preview.setEnabled(enabled)
         self.btn_vectorize.setEnabled(enabled)
+        self.btn_color_vectorize.setEnabled(enabled)
+        self.btn_remove_bg.setEnabled(enabled)

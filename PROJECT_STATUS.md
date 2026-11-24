@@ -330,3 +330,46 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
 - [x] Measured on target hardware: 300x300 → 1500x1500 at 5x in **76.7 s**.
 - [x] Added tests for 5x dimensions, both neural passes, and invalid factor rejection
   (57 tests passing).
+
+---
+
+## 11. Color Vector Mode & Mode Cleanup
+
+- [x] Added **Color Vector** mode (`MODE_COLOR_VECTOR`) as the new default: cleans only
+  near-white background (≥250) while preserving flat saturated fills and hard edges.
+  Uses the non-denoising `scale2x` model automatically.
+- [x] Removed the redundant **Line Art** option from `PROCESSING_MODES` (kept internally
+  as a fallback implementation only). One Line Art replaces it for line work.
+- [x] Settings panel now synchronizes denoise/background flags with the initial mode.
+
+---
+
+## 12. Background Removal Feature
+
+- [x] Built offline background remover (`stockpixel/engine/background_remover.py`):
+  border-connected Lab color segmentation, optional OpenCV GrabCut refinement,
+  alpha feathering and background-color decontamination to prevent white halos.
+  Enclosed same-color regions inside the subject are explicitly preserved.
+  Segmentation runs at ≤1600 px then alpha is upsampled to full resolution.
+  Measured: 1000×1000 image in **4.1 s** on target hardware.
+- [x] Built `BackgroundDialog` with tolerance/feather/GrabCut controls, async worker,
+  live checkerboard preview and transparent PNG export.
+- [x] Integrated into Action Bar ("🪄 Remove BG"), MainWindow, and queue right-click menu.
+- [x] Added regression tests (62 total passing).
+
+---
+
+## 13. Full-Color Vector EPS & Bulk Vectorization
+
+- [x] Built `stockpixel/vector/color_vectorizer.py`: median-cut quantization (2–16 colors),
+  one Potrace trace per color layer, and layered True Vector EPS/SVG export with
+  `setrgbcolor` + `eofill` and **zero embedded raster data**.
+- [x] Measured: 600×600 flat-color illustration → 6 color layers in **2.57 s**.
+- [x] Built `ColorVectorDialog` with max-colors / despeckle / smoothness controls,
+  live color SVG preview, async re-trace, EPS/SVG export, and a
+  **"📦 Vectorize All in Queue"** batch worker that exports EPS + SVG for every
+  queued image with progress reporting.
+- [x] Added "🎨 Vectorize Color" to Action Bar and queue right-click menu.
+- [x] Fixed a coordinate-scaling bug in downsampled monochrome tracing: traced
+  coordinates were multiplied by the trace scale instead of divided by it.
+- [x] Added regression tests (66 total passing).

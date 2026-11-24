@@ -23,6 +23,7 @@ from stockpixel.config import (
     DEFAULT_OUTPUT_FORMAT,
     DEFAULT_PROCESSING_MODE,
     DEFAULT_UPSCALE_FACTOR,
+    MODE_COLOR_VECTOR,
     MODE_ILLUSTRATION,
     MODE_LINE_ART,
     MODE_ONE_LINE,
@@ -148,6 +149,10 @@ class SettingsPanel(QFrame):
         self._last_source_folder: Optional[Path] = None
         self._custom_output_dir: Path = DEFAULT_OUTPUT_DIR
 
+        # Sync the enhancement flags with the initial mode (the signal is
+        # connected after setCurrentText, so it does not fire during setup).
+        self._on_mode_changed(self.combo_mode.currentText())
+
     def _on_same_folder_toggled(self, checked: bool):
         """Toggles between saving in source image directory vs custom folder."""
         self.edit_output_dir.setEnabled(not checked)
@@ -182,8 +187,9 @@ class SettingsPanel(QFrame):
 
     def _on_mode_changed(self, mode: str):
         """Automatically updates default processing flags based on active category."""
-        if mode in (MODE_ILLUSTRATION, MODE_ONE_LINE):
-            # AI-generated / clean sources: denoising would soften thin single strokes
+        if mode in (MODE_ILLUSTRATION, MODE_ONE_LINE, MODE_COLOR_VECTOR):
+            # Clean AI-generated / flat-color sources: denoising would soften
+            # thin strokes and blur crisp vector color boundaries.
             self.chk_denoise.setChecked(False)
             self.chk_clean_bg.setChecked(True)
         elif mode == MODE_SILHOUETTE:

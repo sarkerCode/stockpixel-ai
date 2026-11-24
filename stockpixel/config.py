@@ -33,12 +33,20 @@ DEFAULT_OUTPUT_DIR = Path.home() / "Pictures" / "StockPixel_Output"
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 # Processing Mode Options
+# MODE_LINE_ART is kept internally as the conservative fallback for post-processing,
+# but is no longer offered in the UI (One Line Art replaces it for line work).
 MODE_LINE_ART = "Line Art"
 MODE_SILHOUETTE = "Silhouette"
 MODE_ILLUSTRATION = "Illustration"
 MODE_ONE_LINE = "One Line Art"
-PROCESSING_MODES = [MODE_LINE_ART, MODE_SILHOUETTE, MODE_ILLUSTRATION, MODE_ONE_LINE]
-DEFAULT_PROCESSING_MODE = MODE_LINE_ART
+MODE_COLOR_VECTOR = "Color Vector"
+PROCESSING_MODES = [
+    MODE_COLOR_VECTOR,
+    MODE_ONE_LINE,
+    MODE_SILHOUETTE,
+    MODE_ILLUSTRATION,
+]
+DEFAULT_PROCESSING_MODE = MODE_COLOR_VECTOR
 
 # Upscale Settings Options
 UPSCALE_FACTORS = [2, 4, 5]

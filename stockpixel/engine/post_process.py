@@ -280,6 +280,37 @@ def optimize_one_line_art(
     )
 
 
+def optimize_color_vector(
+    image: Image.Image,
+    clean_background: bool = True,
+    bg_threshold: int = 250,
+) -> Image.Image:
+    """Cleans only near-white background while preserving flat colors and hard edges.
+
+    Color vector artwork (flat-color illustrations, clipart, stickers) must keep its
+    saturated fills and crisp boundaries untouched. Unlike line-art profiles, this
+    function never deepens strokes or alters midtones.
+    """
+    if not clean_background:
+        return image
+
+    has_alpha = image.mode == "RGBA"
+    working_img = image if has_alpha or image.mode == "RGB" else image.convert("RGB")
+    arr = np.array(working_img, dtype=np.uint8)
+    rgb = arr[:, :, :3] if has_alpha else arr
+
+    bg_mask = (
+        (rgb[:, :, 0] >= bg_threshold)
+        & (rgb[:, :, 1] >= bg_threshold)
+        & (rgb[:, :, 2] >= bg_threshold)
+    )
+    rgb[bg_mask] = 255
+
+    if has_alpha:
+        return Image.fromarray(np.dstack((rgb, arr[:, :, 3])), mode="RGBA")
+    return Image.fromarray(arr, mode="RGB")
+
+
 # Alias for backward compatibility
 optimize_for_vector_trace = optimize_line_art
 
@@ -301,7 +332,10 @@ def apply_mode_post_processing(
     """
     mode_normalized = mode.strip().title()
 
-    if "Silhouette" in mode_normalized:
+    if "Color Vector" in mode_normalized:
+        logger.info("Applying Color Vector category post-processing.")
+        return optimize_color_vector(image, clean_background=clean_background)
+    elif "Silhouette" in mode_normalized:
         logger.info("Applying Silhouette category post-processing.")
         return optimize_silhouette(image, clean_background=clean_background)
     elif "One Line" in mode_normalized:

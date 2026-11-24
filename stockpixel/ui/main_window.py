@@ -23,6 +23,8 @@ from stockpixel.ui.components.header import HeaderWidget
 from stockpixel.ui.components.progress_section import ProgressSectionWidget
 from stockpixel.ui.components.queue_table import QueueTableWidget
 from stockpixel.ui.components.settings_panel import SettingsPanel
+from stockpixel.ui.background_dialog import BackgroundDialog
+from stockpixel.ui.color_vector_dialog import ColorVectorDialog
 from stockpixel.ui.preview_dialog import PreviewDialog
 from stockpixel.ui.vector_dialog import VectorDialog
 from stockpixel.utils.logger import logger
@@ -83,6 +85,8 @@ class MainWindow(QMainWindow):
         self.action_bar.clear_queue_clicked.connect(self._on_clear_queue)
         self.action_bar.preview_clicked.connect(self._on_preview_clicked)
         self.action_bar.vectorize_clicked.connect(self._on_vectorize_clicked)
+        self.action_bar.color_vectorize_clicked.connect(self._on_color_vectorize_clicked)
+        self.action_bar.remove_bg_clicked.connect(self._on_remove_bg_clicked)
         self.action_bar.start_clicked.connect(self._on_start_upscaling)
         self.action_bar.stop_clicked.connect(self._on_stop_upscaling)
 
@@ -90,6 +94,8 @@ class MainWindow(QMainWindow):
         self.queue_table.files_dropped.connect(self._on_files_dropped)
         self.queue_table.preview_requested.connect(self._on_preview_row)
         self.queue_table.vectorize_requested.connect(self._on_vectorize_row)
+        self.queue_table.color_vectorize_requested.connect(self._on_color_vectorize_row)
+        self.queue_table.remove_bg_requested.connect(self._on_remove_bg_row)
         self.queue_table.open_folder_requested.connect(self._on_open_folder_row)
         self.queue_table.itemSelectionChanged.connect(self._on_table_selection_changed)
 
@@ -209,6 +215,8 @@ class MainWindow(QMainWindow):
         self.action_bar.btn_remove.setEnabled(has_items)
         self.action_bar.btn_preview.setEnabled(has_items)
         self.action_bar.btn_vectorize.setEnabled(has_items)
+        self.action_bar.btn_color_vectorize.setEnabled(has_items)
+        self.action_bar.btn_remove_bg.setEnabled(has_items)
 
         if has_items:
             self.progress_section.update_status(f"{total_items} image(s) ready in queue.")
@@ -250,6 +258,38 @@ class MainWindow(QMainWindow):
         if 0 <= row < len(self.queue_manager):
             item = self.queue_manager.items[row]
             dialog = VectorDialog(item, self)
+            dialog.exec()
+
+    def _on_color_vectorize_clicked(self):
+        """Opens Color Vector for the selected row (or first row)."""
+        selected_rows = [i.row() for i in self.queue_table.selectionModel().selectedRows()]
+        if not selected_rows and len(self.queue_manager) > 0:
+            selected_rows = [0]
+            self.queue_table.selectRow(0)
+        if selected_rows:
+            self._on_color_vectorize_row(selected_rows[0])
+
+    def _on_color_vectorize_row(self, row: int):
+        """Opens the Color Vector dialog for the given row."""
+        if 0 <= row < len(self.queue_manager):
+            item = self.queue_manager.items[row]
+            dialog = ColorVectorDialog(item, self.queue_manager, self)
+            dialog.exec()
+
+    def _on_remove_bg_clicked(self):
+        """Opens Background Removal for the selected row (or first row)."""
+        selected_rows = [i.row() for i in self.queue_table.selectionModel().selectedRows()]
+        if not selected_rows and len(self.queue_manager) > 0:
+            selected_rows = [0]
+            self.queue_table.selectRow(0)
+        if selected_rows:
+            self._on_remove_bg_row(selected_rows[0])
+
+    def _on_remove_bg_row(self, row: int):
+        """Opens the Background Removal dialog for the given row."""
+        if 0 <= row < len(self.queue_manager):
+            item = self.queue_manager.items[row]
+            dialog = BackgroundDialog(item, self)
             dialog.exec()
 
     def _on_open_folder_row(self, row: int):
