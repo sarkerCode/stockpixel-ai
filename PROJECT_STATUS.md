@@ -1,6 +1,6 @@
 # PROJECT_STATUS.md - StockPixel AI Development Tracker
 
-Last Updated: 2026-11-25
+Last Updated: 2026-11-26
 
 ---
 
@@ -176,7 +176,7 @@ Last Updated: 2026-11-25
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -q`
-Result: **79 passed in 28.96s** (latest run after Phase 19)
+Result: **80 passed in 56.66s** (latest run after Phase 20)
 
 - `tests/test_batch_processing.py` (6 tests) ➔ **ALL PASSED**
 - `tests/test_onnx_engine.py` (7 tests) ➔ **ALL PASSED**
@@ -510,3 +510,30 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
 - [x] Full suite: **79 tests passing**.
 - [x] Rebuilt the standalone EXE at `dist\StockPixel-AI\StockPixel-AI.exe`
   (11/25/2026 11:45 PM) and smoke tested `--test` with exit code 0.
+
+---
+
+## 20. Region-Aware Smart Background Removal
+
+- [x] Analyzed the user's Banana-leaf comparison (original / Pixelcut / ours). The
+  new failure was not a limited palette: the app already uses continuous Lab
+  distance. The detected background color `(62, 72, 36)` is also used by large
+  real leaf motifs, so global color clustering removed 34.58% of the image that
+  Pixelcut keeps as artwork.
+- [x] Added an ambiguity detector: when the learned background color covers less
+  than 50% of the working image, smart mode treats it as ambiguous. Ambiguous
+  images use a tighter core radius and only remove background-color components
+  connected to the image border. Large enclosed same-color motifs stay opaque.
+- [x] Left high-coverage backgrounds, pure-white mode, and authoritative source
+  alpha mattes on their existing paths, so earlier Pixelcut-quality results are
+  not regressed.
+- [x] Measured on the full-resolution Banana sample: binary alpha IoU with
+  Pixelcut improved from **0.6259** to **0.8821**; disagreement dropped from
+  **34.67%** to **11.79%** and alpha MAE from **89.39** to **29.84**. Native
+  transparency is now 4.09% (Pixelcut: 5.40%) instead of 32.26%.
+- [x] Regression-checked the Olive reference: IoU remains **0.9475**,
+  disagreement **1.20%**, alpha MAE **3.11**.
+- [x] Added a regression test for low-coverage dark backgrounds with a large
+  enclosed same-color motif. Full suite: **80 tests passing**.
+- [x] Rebuilt the standalone EXE at `dist\StockPixel-AI\StockPixel-AI.exe`
+  (11/26/2026 1:05 AM) and smoke tested `--test` with exit code 0.

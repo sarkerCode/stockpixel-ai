@@ -2,9 +2,10 @@
 
 Two modes are supported:
 
-* **Smart** learns the background color from the whole image plus its border ring,
-  measures the real JPEG/anti-aliasing spread, and removes every pixel in that
-  color cluster — including background gaps enclosed inside a pattern.
+* **Smart** learns the background color from the whole image plus its border ring
+  and measures the real JPEG/anti-aliasing spread. When that color is a major
+  subject color too (low overall coverage), only border-connected parts of the
+  color cluster are removed so large motif shapes survive.
 * **Pure white** skips color learning entirely and treats near-white pixels as the
   background. It is faster and more accurate for genuinely white source images.
 
@@ -51,6 +52,12 @@ ALPHA_MATTE_MIN_OPAQUE_SHARE = 0.10
 # exports) as solid black artwork rather than as see-through background.
 NEAR_BLACK_RGB_MAX = 12
 BLACK_HOLE_FILL_SHARE = 0.80
+# A low-coverage background means the detected color is also used heavily inside
+# the artwork (e.g. dark olive leaves on a dark olive seamless background). In
+# that case global color removal is destructive: restrict transparency to the
+# background regions connected to the image border.
+AMBIGUOUS_BACKGROUND_COVERAGE_MAX = 0.50
+AMBIGUOUS_RADIUS_FACTOR = 0.65
 
 
 def detect_background_color(
@@ -167,6 +174,21 @@ def _detection_rgb(image: Image.Image, has_alpha: bool) -> Image.Image:
     return Image.alpha_composite(base, image.convert("RGBA")).convert("RGB")
 
 
+def _border_connected_mask(mask: np.ndarray) -> np.ndarray:
+    """Returns only components of ``mask`` that touch an image border."""
+    count, labels = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)
+    if count <= 1:
+        return np.zeros(mask.shape, dtype=bool)
+
+    border_ids = np.unique(
+        np.concatenate((labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]))
+    )
+    border_ids = border_ids[border_ids != 0]
+    lookup = np.zeros(count, dtype=bool)
+    lookup[border_ids] = True
+    return lookup[labels]
+
+
 def _rgb_to_lab(colors: np.ndarray) -> np.ndarray:
     """Converts an (N, 3) uint8 RGB array to float32 Lab values."""
     contiguous = np.ascontiguousarray(colors.astype(np.uint8)).reshape(-1, 1, 3)
@@ -222,10 +244,12 @@ def remove_background(
     """Removes the selected background and returns a full-resolution RGBA image.
 
     Every pixel inside the measured background-color cluster becomes transparent,
-    including gaps enclosed inside a seamless pattern. Every distinct subject
-    color remains fully opaque; alpha is applied only across the narrow
-    anti-aliased boundary. In smart mode, a source image that already contains a
-    meaningful alpha matte is preserved instead of being re-segmented by color.
+    including gaps enclosed inside a seamless pattern. If smart mode detects that
+    the background color is also a large part of the artwork, only the
+    border-connected part of that cluster is removed so same-color motifs survive.
+    Every distinct subject color remains fully opaque; alpha is applied only
+    across the narrow anti-aliased boundary. A source image that already contains
+    a meaningful alpha matte is preserved instead of being re-segmented by color.
     ``use_grabcut`` is kept for API compatibility and is ignored.
 
     Args:
@@ -290,6 +314,16 @@ def remove_background(
 
     radius = _estimate_background_radius(distance, tolerance, mode=effective_mode)
 
+    # When the learned color covers only a small part of the image, it is also a
+    # major motif color. Removing every matching pixel would delete the artwork,
+    # so use a tighter core and keep only border-connected background regions.
+    ambiguous_background = False
+    if effective_mode == BG_MODE_SMART:
+        coverage = float(np.count_nonzero(distance <= radius)) / float(distance.size)
+        ambiguous_background = coverage < AMBIGUOUS_BACKGROUND_COVERAGE_MAX
+        if ambiguous_background:
+            radius = max(1.0, radius * AMBIGUOUS_RADIUS_FACTOR)
+
     # Smoothstep over a narrow band gives clean anti-aliased edges without the
     # global Gaussian blur that previously made most of the artwork semi-transparent.
     base_edge = max(6.0, min(MAX_BASE_EDGE, radius * BASE_EDGE_FACTOR))
@@ -301,6 +335,10 @@ def remove_background(
     edge_width = max(1.0, base_edge * softness)
     ramp = np.clip((distance - radius) / edge_width, 0.0, 1.0)
     alpha_small = (ramp * ramp * (3.0 - 2.0 * ramp)).astype(np.float32)
+    if ambiguous_background:
+        background_seed = distance <= radius
+        border_background = _border_connected_mask(background_seed)
+        alpha_small[~border_background] = 1.0
 
     alpha = (
         cv2.resize(alpha_small, (width, height), interpolation=cv2.INTER_LINEAR)
@@ -326,6 +364,7 @@ def remove_background(
     logger.info(
         f"Background removed: {width}x{height}, mode={effective_mode}, "
         f"color={bg_color}, radius={radius:.1f}, edge={edge_width:.1f}, "
+        f"ambiguous_color={ambiguous_background}, "
         f"transparent_pixels={int(np.count_nonzero(alpha_8 == 0))}"
     )
     return result

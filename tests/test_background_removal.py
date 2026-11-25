@@ -100,6 +100,22 @@ def test_smart_mode_preserves_existing_alpha_matte():
     assert result[80, 20, 3] == 255  # mint motif preserved, not erased
 
 
+def test_smart_mode_preserves_large_same_color_motif_on_dark_background():
+    """Low-coverage colors are ambiguous; enclosed motifs must stay opaque."""
+    dark = (62, 72, 36)
+    img = Image.new("RGB", (300, 300), dark)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([30, 30, 270, 270], fill=(220, 120, 50))
+    draw.ellipse([95, 90, 205, 220], fill=dark)  # large enclosed same-color motif
+
+    out = remove_background(img, tolerance=32, feather=1, mode=BG_MODE_SMART)
+    result = np.asarray(out)
+
+    assert result[5, 5, 3] == 0  # border-connected background removed
+    assert result[150, 150, 3] == 255  # same-color motif preserved
+    assert result[50, 50, 3] == 255  # distinct subject color preserved
+
+
 def test_enclosed_background_color_is_removed():
     """Pixelcut-style removal also clears background-colored gaps inside patterns."""
     img = Image.new("RGB", (200, 200), "white")
