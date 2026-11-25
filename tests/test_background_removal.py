@@ -76,6 +76,30 @@ def test_pure_white_mode_removes_near_white_without_haze():
     assert ((alpha > 0) & (alpha < 255)).mean() < 0.03
 
 
+def test_smart_mode_preserves_existing_alpha_matte():
+    """A source alpha matte is authoritative; black vector holes become solid."""
+    arr = np.zeros((200, 200, 3), dtype=np.uint8)
+    arr[:, :] = [168, 216, 184]  # large mint motif color
+    img = Image.fromarray(arr, mode="RGB")
+    draw = ImageDraw.Draw(img)
+    draw.ellipse([80, 50, 160, 130], fill=(200, 90, 70))
+
+    rgba = np.dstack((np.asarray(img), np.full((200, 200), 255, dtype=np.uint8)))
+    rgba[:70, :, :3] = 0  # black RGB under transparent vector-export holes
+    rgba[:70, :, 3] = 0
+    rgba[190:, :, :3] = 255  # white RGB under a genuine transparent area
+    rgba[190:, :, 3] = 0
+    img = Image.fromarray(rgba, mode="RGBA")
+
+    out = remove_background(img, tolerance=32, feather=2, mode=BG_MODE_SMART)
+    result = np.asarray(out)
+
+    assert result[20, 100, 3] == 255  # black vector hole filled like Pixelcut
+    assert result[195, 100, 3] == 0  # genuine transparency preserved
+    assert result[100, 100, 3] == 255  # red motif preserved
+    assert result[80, 20, 3] == 255  # mint motif preserved, not erased
+
+
 def test_enclosed_background_color_is_removed():
     """Pixelcut-style removal also clears background-colored gaps inside patterns."""
     img = Image.new("RGB", (200, 200), "white")

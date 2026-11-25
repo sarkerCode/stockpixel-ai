@@ -15,7 +15,7 @@ GrabCut was deliberately removed: its global color model destroys flat artwork
 whose subject colors share tones with the background.
 """
 
-from typing import Tuple
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -42,6 +42,15 @@ SOFTNESS_BASE = 0.7
 SOFTNESS_PER_FEATHER = 0.35
 PURE_WHITE_RGB = (255, 255, 255)
 PURE_WHITE_RADIUS_FACTOR = 0.5
+# Images exported from vector tools often already contain a real alpha matte.
+# When a meaningful part of the image is transparent, that matte is authoritative:
+# color clustering must not delete large opaque motif colors (e.g. mint leaves).
+ALPHA_MATTE_MIN_TRANSPARENT_SHARE = 0.02
+ALPHA_MATTE_MIN_OPAQUE_SHARE = 0.10
+# Pixelcut treats fully transparent pixels that carry black RGB (common in vector
+# exports) as solid black artwork rather than as see-through background.
+NEAR_BLACK_RGB_MAX = 12
+BLACK_HOLE_FILL_SHARE = 0.80
 
 
 def detect_background_color(
@@ -125,6 +134,39 @@ def detect_background_color(
     return color
 
 
+def _has_meaningful_alpha(existing_alpha: Optional[np.ndarray]) -> bool:
+    """Returns True when the source already carries a usable alpha matte."""
+    if existing_alpha is None:
+        return False
+    transparent_share = float((existing_alpha == 0).mean())
+    opaque_share = float((existing_alpha == 255).mean())
+    return (
+        transparent_share >= ALPHA_MATTE_MIN_TRANSPARENT_SHARE
+        and opaque_share >= ALPHA_MATTE_MIN_OPAQUE_SHARE
+    )
+
+
+def _refine_existing_alpha(existing_alpha: np.ndarray) -> np.ndarray:
+    """Cleans a source alpha matte without changing which regions are solid."""
+    alpha = existing_alpha.astype(np.uint8).copy()
+    alpha[alpha <= 16] = 0
+    alpha[alpha >= 240] = 255
+    return alpha
+
+
+def _detection_rgb(image: Image.Image, has_alpha: bool) -> Image.Image:
+    """Composites transparent pixels over white before color detection.
+
+    Transparent PNGs frequently store black RGB under fully transparent pixels.
+    Feeding those values to the color detector would make black compete with the
+    real background color.
+    """
+    if not has_alpha:
+        return image.convert("RGB")
+    base = Image.new("RGBA", image.size, (255, 255, 255, 255))
+    return Image.alpha_composite(base, image.convert("RGBA")).convert("RGB")
+
+
 def _rgb_to_lab(colors: np.ndarray) -> np.ndarray:
     """Converts an (N, 3) uint8 RGB array to float32 Lab values."""
     contiguous = np.ascontiguousarray(colors.astype(np.uint8)).reshape(-1, 1, 3)
@@ -182,8 +224,9 @@ def remove_background(
     Every pixel inside the measured background-color cluster becomes transparent,
     including gaps enclosed inside a seamless pattern. Every distinct subject
     color remains fully opaque; alpha is applied only across the narrow
-    anti-aliased boundary. ``use_grabcut`` is kept for API compatibility and is
-    ignored.
+    anti-aliased boundary. In smart mode, a source image that already contains a
+    meaningful alpha matte is preserved instead of being re-segmented by color.
+    ``use_grabcut`` is kept for API compatibility and is ignored.
 
     Args:
         image: Source PIL image (RGB/RGBA).
@@ -201,6 +244,32 @@ def remove_background(
     existing_alpha = original_rgba[:, :, 3] if has_alpha else None
     height, width = original_rgb.shape[:2]
 
+    effective_mode = mode if mode == BG_MODE_PURE_WHITE else BG_MODE_SMART
+
+    # A source that already contains a real alpha matte is authoritative. Color
+    # clustering would otherwise erase large flat motif colors (mint leaves,
+    # cream fills) that are part of the artwork, not the surrounding background.
+    if effective_mode == BG_MODE_SMART and _has_meaningful_alpha(existing_alpha):
+        refined_alpha = _refine_existing_alpha(existing_alpha)
+        filled_black = 0
+        transparent_mask = refined_alpha == 0
+        if np.any(transparent_mask):
+            near_black = np.max(original_rgb, axis=2) <= NEAR_BLACK_RGB_MAX
+            black_holes = transparent_mask & near_black
+            if (
+                np.count_nonzero(black_holes) / np.count_nonzero(transparent_mask)
+                >= BLACK_HOLE_FILL_SHARE
+            ):
+                refined_alpha[black_holes] = 255
+                filled_black = int(np.count_nonzero(black_holes))
+        result = Image.fromarray(np.dstack((original_rgb, refined_alpha)), mode="RGBA")
+        logger.info(
+            f"Preserved source alpha matte: {width}x{height}, "
+            f"transparent_pixels={int(np.count_nonzero(refined_alpha == 0))}, "
+            f"filled_black_holes={filled_black}"
+        )
+        return result
+
     scale = min(1.0, MAX_SEGMENTATION_DIMENSION / max(height, width))
     work_w = max(1, round(width * scale))
     work_h = max(1, round(height * scale))
@@ -210,8 +279,9 @@ def remove_background(
         else original_rgb
     )
 
-    effective_mode = mode if mode == BG_MODE_PURE_WHITE else BG_MODE_SMART
-    bg_color = detect_background_color(image, mode=effective_mode)
+    bg_color = detect_background_color(
+        _detection_rgb(image, has_alpha), mode=effective_mode
+    )
     bg_lab = cv2.cvtColor(np.uint8([[bg_color]]), cv2.COLOR_RGB2LAB)[0, 0].astype(
         np.float32
     )

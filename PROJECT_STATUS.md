@@ -176,7 +176,7 @@ Last Updated: 2026-11-25
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -q`
-Result: **78 passed in 17.17s** (latest run after Phase 18)
+Result: **79 passed in 28.96s** (latest run after Phase 19)
 
 - `tests/test_batch_processing.py` (6 tests) ➔ **ALL PASSED**
 - `tests/test_onnx_engine.py` (7 tests) ➔ **ALL PASSED**
@@ -482,4 +482,31 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
   pure-white removal, non-overwriting batch export, mode selector, and one-click
   processing of only the selected queue items.
 - [x] Rebuilt the standalone EXE at `dist\StockPixel-AI\StockPixel-AI.exe`
-  (11/25/2026 10:45 PM) and smoke tested `--test` with exit code 0.
+  (11/25/2026 10:49 PM) and smoke tested `--test` with exit code 0.
+
+---
+
+## 19. Alpha-Aware Smart Background Removal
+
+- [x] Analyzed the user's three-image comparison (original / Pixelcut / ours) for
+  `Abstract_monstera_leaf_seamless__fec24d9e.png`. The source is an RGBA vector
+  export: 21.27% transparent black holes and a large opaque mint motif. Old smart
+  mode treated the mint motif as the background and removed it, leaving 50.4%
+  transparent pixels versus Pixelcut's 0.99%.
+- [x] Smart mode now treats a meaningful existing alpha matte as authoritative:
+  opaque motif colors are preserved instead of being re-segmented by color.
+- [x] Transparent pixels that contain near-black RGB (vector-export holes) are
+  filled opaque black, matching Pixelcut's behavior for this asset class. Genuine
+  transparent areas with non-black RGB remain transparent.
+- [x] Color detection now composites RGBA sources over white before learning the
+  background color, so transparent black pixels cannot skew detection.
+- [x] Measured on the user's sample: binary alpha IoU with Pixelcut improved from
+  **0.4684** (old output) to **0.9408**; disagreement dropped from 51.84% to 5.91%
+  and alpha MAE from 131.8 to 14.7.
+- [x] Verified the generic U2Netp model is unusable for this seamless-pattern case
+  (IoU ~0.01 against this Pixelcut reference), so no model was bundled.
+- [x] Added regression tests for alpha-matte preservation, black-hole filling,
+  mint/red motif survival, and genuine transparency retention.
+- [x] Full suite: **79 tests passing**.
+- [x] Rebuilt the standalone EXE at `dist\StockPixel-AI\StockPixel-AI.exe`
+  (11/25/2026 11:45 PM) and smoke tested `--test` with exit code 0.
