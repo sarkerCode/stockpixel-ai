@@ -76,20 +76,6 @@ class ActionBarWidget(QWidget):
         self.btn_preview.clicked.connect(self.preview_clicked.emit)
         tools_row.addWidget(self.btn_preview)
 
-        self.btn_vectorize = QPushButton("📐 Vectorize EPS", self)
-        self.btn_vectorize.setEnabled(False)
-        self.btn_vectorize.setToolTip("Convert selected image to True Vector EPS using Potrace.")
-        self.btn_vectorize.clicked.connect(self.vectorize_clicked.emit)
-        tools_row.addWidget(self.btn_vectorize)
-
-        self.btn_color_vectorize = QPushButton("🎨 Color Vector", self)
-        self.btn_color_vectorize.setEnabled(False)
-        self.btn_color_vectorize.setToolTip(
-            "Trace flat-color artwork into genuine multi-color vector EPS/SVG."
-        )
-        self.btn_color_vectorize.clicked.connect(self.color_vectorize_clicked.emit)
-        tools_row.addWidget(self.btn_color_vectorize)
-
         self.btn_remove_bg = QPushButton("🪄 Remove BG", self)
         self.btn_remove_bg.setEnabled(False)
         self.btn_remove_bg.setToolTip("Remove a uniform background and export transparent PNG.")
@@ -108,8 +94,6 @@ class ActionBarWidget(QWidget):
         self.btn_remove.setEnabled(not is_processing)
         self.btn_clear.setEnabled(not is_processing)
         self.btn_preview.setEnabled(not is_processing)
-        self.btn_vectorize.setEnabled(not is_processing)
-        self.btn_color_vectorize.setEnabled(not is_processing)
         self.btn_remove_bg.setEnabled(not is_processing)
         self.btn_start.setEnabled(not is_processing)
         self.btn_stop.setEnabled(is_processing)
@@ -117,6 +101,4 @@ class ActionBarWidget(QWidget):
     def set_selection_actions_enabled(self, enabled: bool):
         """Controls whether selection-dependent buttons (Preview, Vectorize) are interactive."""
         self.btn_preview.setEnabled(enabled)
-        self.btn_vectorize.setEnabled(enabled)
-        self.btn_color_vectorize.setEnabled(enabled)
         self.btn_remove_bg.setEnabled(enabled)

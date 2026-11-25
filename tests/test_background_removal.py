@@ -4,9 +4,10 @@ import numpy as np
 from pathlib import Path
 from PIL import Image, ImageDraw
 
+from stockpixel.config import bg_output_dir
 from stockpixel.core.queue_manager import ImageItem, QueueManager
 from stockpixel.engine.background_remover import detect_background_color, remove_background
-from stockpixel.ui.background_dialog import BackgroundDialog
+from stockpixel.ui.background_dialog import BackgroundBatchWorker, BackgroundDialog
 
 
 def test_detect_background_color():
@@ -42,6 +43,50 @@ def test_interior_background_color_is_preserved():
 
         assert arr[0, 0, 3] == 0, f"corner with grabcut={use_grabcut}"
         assert arr[100, 100, 3] > 240, f"enclosed white with grabcut={use_grabcut}"
+
+
+def test_flat_color_pattern_is_not_destroyed():
+    """Flat-color artwork on cream must keep every leaf; only cream gaps go clear."""
+    img = Image.new("RGB", (400, 300), (245, 240, 225))
+    draw = ImageDraw.Draw(img)
+    colors = [(20, 60, 50), (200, 90, 60), (160, 205, 190)]
+    for i in range(24):
+        x, y = (i % 6) * 65, (i // 6) * 75
+        draw.ellipse([x, y, x + 70, y + 70], fill=colors[i % 3])
+
+    out = remove_background(img, tolerance=32, feather=1)
+    arr = np.asarray(out)
+
+    assert arr[0, 0, 3] == 0  # cream background removed
+
+    for position, expected in (((35, 35), colors[0]), ((165, 35), colors[2])):
+        x, y = position
+        assert arr[y, x, 3] > 200  # subject pixel survived
+        assert tuple(arr[y, x, :3]) == expected
+
+    assert (arr[:, :, 3] == 255).mean() > 0.3  # large artwork area preserved
+
+
+def test_bg_output_dir_is_sibling_of_upscaled(tmp_path: Path):
+    """BG-Removed always sits beside the upscaled folder in the source folder."""
+    upscaled = tmp_path / "upscaled"
+    upscaled.mkdir()
+    assert bg_output_dir(upscaled / "art_upscaled.png") == tmp_path / "BG-Removed"
+    assert bg_output_dir(tmp_path / "art.png") == tmp_path / "BG-Removed"
+
+
+def test_background_batch_writes_to_bg_removed(qtbot, tmp_path: Path):
+    """Batch background removal saves into the auto-created BG-Removed folder."""
+    source = tmp_path / "art.png"
+    Image.new("RGB", (80, 80), "white").save(source)
+
+    worker = BackgroundBatchWorker(
+        jobs=[(source, source.name)], tolerance=32, feather=1, use_grabcut=False
+    )
+    with qtbot.waitSignal(worker.finished, timeout=15000):
+        worker.start()
+
+    assert (tmp_path / "BG-Removed" / "art_nobg.png").exists()
 
 
 def test_background_dialog_initialization(qapp, tmp_path: Path):

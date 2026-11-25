@@ -306,8 +306,9 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
 - [x] Added **"One Line Art"** processing mode (`MODE_ONE_LINE`) for AI-generated
   single-stroke artwork: uses the non-denoising `scale2x` model and a conservative
   post-process that preserves thin anti-aliased strokes instead of crushing them.
-- [x] Bulk folder imports now skip files whose names contain `_upscaled`, preventing
-  previously generated outputs from being re-queued and reprocessed.
+- [x] `_upscaled` images can be added back to the queue (required for running
+  background removal on already-upscaled artwork). Deduplication still prevents
+  adding the exact same file twice.
 - [x] Fixed right-click context menu colors: added a dedicated `QMenu` stylesheet in
   `stockpixel/ui/styles.py` and applied it in `QueueTableWidget._show_context_menu`.
 - [x] Added regression tests for the new mode and upscaled-output skipping (55 tests total).
@@ -393,3 +394,34 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
 - [x] Verified batched ONNX inference gives no speedup (41.9 s vs 40.5 s for 4 tiles)
   and deliberately did not add that complexity.
 - [x] Added regression tests (69 total passing).
+
+---
+
+## 15. Background Removal Quality Overhaul
+
+- [x] Diagnosed real-world failure on a flat-color monstera pattern: GrabCut's global
+  color model erased large parts of the artwork, and border-color detection picked
+  a leaf color instead of the cream background.
+- [x] Replaced GrabCut with border-connected color-cluster segmentation using the
+  **most frequent quantized border color**. Only background-colored regions
+  connected to the image border become transparent; enclosed same-color details
+  and all subject colors are preserved.
+- [x] Tightened the alpha ramp so legitimate near-background colors (e.g. mint
+  leaves on cream, Lab distance ~44) stay **100% opaque**.
+- [x] Removed the GrabCut checkbox from the dialog (deprecated / harmful) and added
+  a regression test with a cream-background flat-color pattern.
+- [x] Removed Vectorize EPS and Color Vector buttons/menu entries from the UI at
+  the user's request; backend modules remain available but are no longer exposed.
+- [x] Full suite: 70 tests passing.
+
+---
+
+## 16. Organized Output Folders
+
+- [x] Upscaling now auto-creates an **`upscaled`** folder beside each source image
+  (`save_in_source_folder=True` default) and saves outputs there.
+- [x] Background removal (single and bulk) auto-creates a **`BG-Removed`** folder in
+  the original source folder — a sibling of `upscaled`, even when the input image
+  came from inside `upscaled`. No folder-picker dialogs required.
+- [x] Added helpers/constants in `config.py` (`UPSCALED_FOLDER_NAME`,
+  `BG_REMOVED_FOLDER_NAME`, `bg_output_dir`) and regression tests (72 total passing).

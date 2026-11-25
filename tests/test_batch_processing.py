@@ -179,6 +179,8 @@ def test_batch_worker_sequential_execution(
         assert item.status == "Completed"
         assert len(item.output_paths) == 1
         assert item.output_paths[0].exists()
+        assert item.output_paths[0].parent.name == "upscaled"
+        assert item.output_paths[0].parent.parent == item.path.parent
 
 
 def test_batch_worker_error_recovery(qtbot, tmp_path: Path, temp_output_dir: Path):

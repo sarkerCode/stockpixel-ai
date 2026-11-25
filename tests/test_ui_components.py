@@ -184,14 +184,14 @@ def test_main_window_auto_select_row_and_actions(qapp, temp_image_files):
     """Verifies row 0 is auto-selected on import and actions are enabled."""
     window = MainWindow()
     assert not window.action_bar.btn_preview.isEnabled()
-    assert not window.action_bar.btn_vectorize.isEnabled()
+    assert not window.action_bar.btn_remove_bg.isEnabled()
 
     # Import files
     window._process_added_paths(temp_image_files)
 
     # Actions are now enabled and row 0 is selected
     assert window.action_bar.btn_preview.isEnabled()
-    assert window.action_bar.btn_vectorize.isEnabled()
+    assert window.action_bar.btn_remove_bg.isEnabled()
     assert window.queue_table.currentRow() == 0
     assert window.settings_panel._last_source_folder == temp_image_files[0].parent
 

@@ -77,10 +77,6 @@ class QueueManager:
         if ext not in SUPPORTED_EXTENSIONS:
             return False, None, f"Unsupported format '{ext}'. Supported: {', '.join(sorted(SUPPORTED_EXTENSIONS))}"
 
-        # Skip files produced by a previous run so bulk folder imports stay fast.
-        if "_upscaled" in resolved_path.stem:
-            return False, None, "Already upscaled output - skipped."
-
         # Prevent duplicate entries
         if str(resolved_path) in self._path_set:
             return False, None, "File is already in the queue."

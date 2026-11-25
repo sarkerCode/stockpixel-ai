@@ -19,7 +19,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from stockpixel.config import COLOR_BORDER, COLOR_ERROR, COLOR_TEXT_SECONDARY
+from stockpixel.config import (
+    COLOR_BORDER,
+    COLOR_ERROR,
+    COLOR_TEXT_SECONDARY,
+    bg_output_dir,
+)
 from stockpixel.core.queue_manager import ImageItem, QueueManager
 from stockpixel.engine.background_remover import remove_background
 from stockpixel.engine.image_utils import load_image
@@ -75,7 +80,6 @@ class BackgroundBatchWorker(QThread):
     def __init__(
         self,
         jobs: List[Tuple[Path, str]],
-        output_dir: Path,
         tolerance: int,
         feather: int,
         use_grabcut: bool,
@@ -83,7 +87,6 @@ class BackgroundBatchWorker(QThread):
     ):
         super().__init__(parent)
         self.jobs = jobs
-        self.output_dir = Path(output_dir)
         self.tolerance = tolerance
         self.feather = feather
         self.use_grabcut = use_grabcut
@@ -97,7 +100,6 @@ class BackgroundBatchWorker(QThread):
         failed = 0
         total = len(self.jobs)
         try:
-            self.output_dir.mkdir(parents=True, exist_ok=True)
             for index, (path, label) in enumerate(self.jobs, start=1):
                 if self._cancelled:
                     break
@@ -111,7 +113,9 @@ class BackgroundBatchWorker(QThread):
                         use_grabcut=self.use_grabcut,
                     )
                     stem = Path(label).stem
-                    result.save(self.output_dir / f"{stem}_nobg.png", format="PNG", optimize=True)
+                    out_dir = bg_output_dir(path)
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    result.save(out_dir / f"{stem}_nobg.png", format="PNG", optimize=True)
                     exported += 1
                     del image, result
                 except Exception as exc:
@@ -202,13 +206,14 @@ class BackgroundDialog(QDialog):
         feat_row.addWidget(self.lbl_feather)
         form.addLayout(feat_row)
 
-        self.chk_grabcut = QCheckBox("Refine edges (GrabCut)", self)
-        self.chk_grabcut.setChecked(True)
-        self.chk_grabcut.setToolTip(
-            "Uses OpenCV GrabCut to improve boundaries. Slower but cleaner on soft edges."
+        flag_row = QHBoxLayout()
+        flag_info = QLabel(
+            "Mode: precision color-cluster removal (subject colors are never guessed).",
+            self,
         )
-        self.chk_grabcut.toggled.connect(self._run_async)
-        form.addWidget(self.chk_grabcut)
+        flag_info.setObjectName("labelSecondary")
+        flag_row.addWidget(flag_info)
+        form.addLayout(flag_row)
 
         self.btn_reapply = QPushButton("🔄 Re-apply", self)
         self.btn_reapply.clicked.connect(self._run_async)
@@ -310,7 +315,7 @@ class BackgroundDialog(QDialog):
             image=self.loaded_image,
             tolerance=self.slider_tol.value(),
             feather=self.slider_feather.value(),
-            use_grabcut=self.chk_grabcut.isChecked(),
+            use_grabcut=False,
             generation=self._generation,
             parent=self,
         )
@@ -380,7 +385,9 @@ class BackgroundDialog(QDialog):
     def _on_export(self):
         if not self.result_image:
             return
-        default = str(self.source_path.parent / f"{self.source_path.stem}_nobg.png")
+        target_dir = bg_output_dir(self.source_path)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        default = str(target_dir / f"{self.source_path.stem}_nobg.png")
         target, _ = QFileDialog.getSaveFileName(
             self,
             "Export Transparent PNG",
@@ -403,11 +410,6 @@ class BackgroundDialog(QDialog):
     def _on_bulk(self):
         if not self.queue_manager:
             return
-        output_dir = QFileDialog.getExistingDirectory(
-            self, "Select Folder for Batch Background Removal"
-        )
-        if not output_dir:
-            return
 
         jobs: List[Tuple[Path, str]] = []
         for item in self.queue_manager.items:
@@ -425,10 +427,9 @@ class BackgroundDialog(QDialog):
 
         worker = BackgroundBatchWorker(
             jobs=jobs,
-            output_dir=Path(output_dir),
             tolerance=self.slider_tol.value(),
             feather=self.slider_feather.value(),
-            use_grabcut=self.chk_grabcut.isChecked(),
+            use_grabcut=False,
             parent=self,
         )
         self._batch_worker = worker

@@ -14,6 +14,7 @@ from stockpixel.config import (
     MODE_ILLUSTRATION,
     MODE_LINE_ART,
     MODE_SILHOUETTE,
+    UPSCALED_FOLDER_NAME,
 )
 from stockpixel.core.exporter import ImageExporter
 from stockpixel.core.queue_manager import ImageItem
@@ -184,7 +185,7 @@ class BatchWorker(QThread):
 
                     # 5. Export to disk (use image source folder if configured)
                     target_out_dir = (
-                        item.path.parent
+                        item.path.parent / UPSCALED_FOLDER_NAME
                         if self.save_in_source_folder
                         else self.output_dir
                     )

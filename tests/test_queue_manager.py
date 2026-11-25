@@ -92,17 +92,17 @@ def test_reject_corrupt_or_empty_image(sample_images):
     assert len(qm) == 0
 
 
-def test_skip_previously_upscaled_outputs(tmp_path: Path):
-    """Bulk folder imports skip files created by earlier runs."""
+def test_upscaled_output_can_be_requeued(tmp_path: Path):
+    """Upscaled images must be addable to the queue (e.g. for background removal)."""
     qm = QueueManager()
     out = tmp_path / "flower_upscaled.png"
     Image.new("RGB", (20, 20), "white").save(out)
 
     success, item, reason = qm.add_file(out)
-    assert success is False
-    assert item is None
-    assert "upscaled" in reason.lower()
-    assert len(qm) == 0
+    assert success is True
+    assert item is not None
+    assert item.filename == "flower_upscaled.png"
+    assert len(qm) == 1
 
 
 def test_add_directory(sample_images):

@@ -29,6 +29,22 @@ else:
 
 DEFAULT_OUTPUT_DIR = Path.home() / "Pictures" / "StockPixel_Output"
 
+# Auto-created folders beside each source image (organized output workflow)
+UPSCALED_FOLDER_NAME = "upscaled"
+BG_REMOVED_FOLDER_NAME = "BG-Removed"
+
+
+def bg_output_dir(source_path: Path) -> Path:
+    """Returns the BG-Removed folder beside the original source folder.
+
+    If the input came from an `upscaled` subfolder, the output goes one level up
+    so that `upscaled` and `BG-Removed` remain siblings.
+    """
+    parent = source_path.parent
+    if parent.name.lower() == UPSCALED_FOLDER_NAME:
+        parent = parent.parent
+    return parent / BG_REMOVED_FOLDER_NAME
+
 # Supported Formats
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 

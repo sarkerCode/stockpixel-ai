@@ -116,11 +116,11 @@ class SettingsPanel(QFrame):
         folder_layout.setSpacing(6)
 
         self.chk_same_folder = QCheckBox(
-            "Save in same folder as source image (Original Folder)", self
+            "Save in source folder's 'upscaled' subfolder", self
         )
         self.chk_same_folder.setChecked(True)
         self.chk_same_folder.setToolTip(
-            "Automatically saves upscaled images into the same folder as each source image."
+            "Creates an 'upscaled' folder beside each source image and saves there."
         )
         self.chk_same_folder.toggled.connect(self._on_same_folder_toggled)
         folder_layout.addWidget(self.chk_same_folder)
