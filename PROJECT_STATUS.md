@@ -425,3 +425,25 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
   came from inside `upscaled`. No folder-picker dialogs required.
 - [x] Added helpers/constants in `config.py` (`UPSCALED_FOLDER_NAME`,
   `BG_REMOVED_FOLDER_NAME`, `bg_output_dir`) and regression tests (72 total passing).
+
+---
+
+## 17. Pixelcut-Class Background Removal
+
+- [x] Audited the Pixelcut reference PNG for the olive-branch seamless pattern and
+  reproduced the quality gap numerically. The old engine left **41.5%** of pixels
+  semi-transparent and only **3.1%** fully opaque; the reference has crisp opaque
+  artwork with transparency only on real edges.
+- [x] Root cause: a global Gaussian feather was applied to the entire alpha mask,
+  and the 1600 px segmentation cap turned every 4 px upscale into a wide halo.
+- [x] Replaced the global feather with a measured smoothstep alpha band derived from
+  the real Lab-distance spread of the border color cluster. Raised the segmentation
+  cap to 3200 px and raised the default edge band to 1.4x, tuned against the
+  Pixelcut reference.
+- [x] Removed background-colored gaps inside patterns as well (Pixelcut behavior)
+  instead of preserving every enclosed same-color area.
+- [x] Measured on the user's 6720 x 3780 image: **75.4% transparent / 21.3% opaque /
+  3.3% edge pixels**. Binary alpha IoU with the Pixelcut PNG is **0.9485**
+  (1.18% disagreement; alpha MAE 3.04).
+- [x] Full suite: 73 tests passing, including a new large-image regression test that
+  fails if global alpha haze returns.

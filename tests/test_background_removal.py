@@ -30,8 +30,8 @@ def test_remove_background_uniform_white():
     assert abs(int(arr[100, 100, 0]) - 220) <= 5
 
 
-def test_interior_background_color_is_preserved():
-    """White regions fully enclosed by the subject must not be erased."""
+def test_enclosed_background_color_is_removed():
+    """Pixelcut-style removal also clears background-colored gaps inside patterns."""
     img = Image.new("RGB", (200, 200), "white")
     draw = ImageDraw.Draw(img)
     draw.rectangle([30, 30, 170, 170], fill=(220, 30, 40))
@@ -42,7 +42,7 @@ def test_interior_background_color_is_preserved():
         arr = np.asarray(out)
 
         assert arr[0, 0, 3] == 0, f"corner with grabcut={use_grabcut}"
-        assert arr[100, 100, 3] > 240, f"enclosed white with grabcut={use_grabcut}"
+        assert arr[100, 100, 3] == 0, f"enclosed white with grabcut={use_grabcut}"
 
 
 def test_flat_color_pattern_is_not_destroyed():
@@ -65,6 +65,28 @@ def test_flat_color_pattern_is_not_destroyed():
         assert tuple(arr[y, x, :3]) == expected
 
     assert (arr[:, :, 3] == 255).mean() > 0.3  # large artwork area preserved
+
+
+def test_large_flat_art_has_no_global_alpha_haze():
+    """Large JPEG-like artwork must stay crisp, not become mostly semi-transparent."""
+    rng = np.random.default_rng(7)
+    base = np.array([247, 243, 237], dtype=np.int16)
+    arr = base + rng.integers(-3, 4, size=(1200, 3400, 3), dtype=np.int16)
+    img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGB")
+    draw = ImageDraw.Draw(img)
+    colors = [(188, 156, 68), (76, 84, 52), (108, 124, 76)]
+    for i in range(60):
+        x, y = (i % 12) * 270, (i // 12) * 220
+        draw.ellipse([x, y, x + 190, y + 150], fill=colors[i % 3])
+
+    out = remove_background(img, tolerance=32, feather=2)
+    alpha = np.asarray(out)[:, :, 3]
+
+    assert (alpha == 0).mean() > 0.3  # cream removed
+    assert (alpha == 255).mean() > 0.15  # solid artwork preserved
+    # The old global feather left >40% of pixels partially transparent.
+    assert ((alpha > 0) & (alpha < 255)).mean() < 0.03
+    assert (alpha == 254).mean() < 0.005
 
 
 def test_bg_output_dir_is_sibling_of_upscaled(tmp_path: Path):

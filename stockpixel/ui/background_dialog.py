@@ -208,7 +208,7 @@ class BackgroundDialog(QDialog):
 
         flag_row = QHBoxLayout()
         flag_info = QLabel(
-            "Mode: precision color-cluster removal (subject colors are never guessed).",
+            "Mode: precision border-connected segmentation. Subject colors stay fully opaque.",
             self,
         )
         flag_info.setObjectName("labelSecondary")
@@ -225,8 +225,9 @@ class BackgroundDialog(QDialog):
         form.addWidget(self.lbl_status)
 
         notice = QLabel(
-            "Best results: subject on a uniform white or solid-color background. "
-            "Same-colored areas inside the subject are preserved. Works fully offline.",
+            "Best results: flat artwork on a uniform white, cream, or solid-color "
+            "background. The real background shade is learned from the image border; "
+            "background-colored gaps inside patterns are cleared too. Fully offline.",
             self,
         )
         notice.setObjectName("labelSecondary")
