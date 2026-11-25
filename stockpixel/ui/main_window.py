@@ -246,20 +246,22 @@ class MainWindow(QMainWindow):
             dialog.exec()
 
     def _on_remove_bg_clicked(self):
-        """Opens Background Removal for the selected row (or first row)."""
+        """Opens the batch background removal window for the whole queue."""
+        if len(self.queue_manager) == 0:
+            return
         selected_rows = [i.row() for i in self.queue_table.selectionModel().selectedRows()]
-        if not selected_rows and len(self.queue_manager) > 0:
-            selected_rows = [0]
-            self.queue_table.selectRow(0)
-        if selected_rows:
-            self._on_remove_bg_row(selected_rows[0])
+        row = selected_rows[0] if selected_rows else 0
+        self._on_remove_bg_row(row)
 
     def _on_remove_bg_row(self, row: int):
-        """Opens the Background Removal dialog for the given row."""
-        if 0 <= row < len(self.queue_manager):
-            item = self.queue_manager.items[row]
-            dialog = BackgroundDialog(item, self.queue_manager, self)
-            dialog.exec()
+        """Opens the batch window with every queued image selected by default."""
+        if len(self.queue_manager) == 0:
+            return
+        if not 0 <= row < len(self.queue_manager):
+            row = 0
+        item = self.queue_manager.items[row]
+        dialog = BackgroundDialog(item, self.queue_manager, self)
+        dialog.exec()
 
     def _on_open_folder_row(self, row: int):
         """Opens Windows Explorer at the folder containing the output or source image."""

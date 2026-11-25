@@ -78,7 +78,9 @@ class ActionBarWidget(QWidget):
 
         self.btn_remove_bg = QPushButton("🪄 Remove BG", self)
         self.btn_remove_bg.setEnabled(False)
-        self.btn_remove_bg.setToolTip("Remove a uniform background and export transparent PNG.")
+        self.btn_remove_bg.setToolTip(
+            "Open the batch window for all queued images and export transparent PNGs."
+        )
         self.btn_remove_bg.clicked.connect(self.remove_bg_clicked.emit)
         tools_row.addWidget(self.btn_remove_bg)
 

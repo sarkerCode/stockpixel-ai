@@ -33,6 +33,15 @@ DEFAULT_OUTPUT_DIR = Path.home() / "Pictures" / "StockPixel_Output"
 UPSCALED_FOLDER_NAME = "upscaled"
 BG_REMOVED_FOLDER_NAME = "BG-Removed"
 
+# Background removal modes
+BG_MODE_SMART = "smart"
+BG_MODE_PURE_WHITE = "pure_white"
+BACKGROUND_MODES = [
+    (BG_MODE_SMART, "Smart / Colored Background"),
+    (BG_MODE_PURE_WHITE, "Isolated On Pure White Background"),
+]
+DEFAULT_BG_MODE = BG_MODE_SMART
+
 
 def bg_output_dir(source_path: Path) -> Path:
     """Returns the BG-Removed folder beside the original source folder.

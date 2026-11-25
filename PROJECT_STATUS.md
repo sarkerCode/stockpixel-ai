@@ -1,6 +1,6 @@
 # PROJECT_STATUS.md - StockPixel AI Development Tracker
 
-Last Updated: 2026-11-22
+Last Updated: 2026-11-25
 
 ---
 
@@ -176,7 +176,7 @@ Last Updated: 2026-11-22
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -q`
-Result: **53 passed in 12.52s**
+Result: **78 passed in 17.17s** (latest run after Phase 18)
 
 - `tests/test_batch_processing.py` (6 tests) ➔ **ALL PASSED**
 - `tests/test_onnx_engine.py` (7 tests) ➔ **ALL PASSED**
@@ -447,3 +447,39 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
   (1.18% disagreement; alpha MAE 3.04).
 - [x] Full suite: 73 tests passing, including a new large-image regression test that
   fails if global alpha haze returns.
+
+---
+
+## 18. Pure-White Mode & Batch Background Removal Window
+
+- [x] Added two explicit modes in `stockpixel/config.py`:
+  - `BG_MODE_SMART` = "Smart / Colored Background" (default).
+  - `BG_MODE_PURE_WHITE` = "Isolated On Pure White Background".
+- [x] `remove_background()` now accepts a `mode` argument. Pure-white mode skips color
+  learning, uses fixed `(255, 255, 255)`, applies a narrower edge ramp, and stays
+  fast/offline. Smart mode still measures the real background spread.
+- [x] Replaced border-only background detection with whole-image + border cluster
+  scoring. This prevents edge-touching leaves/flowers from being selected as the
+  background color (observed on the tropical sample set).
+- [x] Radius estimation now uses the full near-background distribution (99.5th
+  percentile) with an 18-unit cap; a parameter sweep selected a 10-unit base edge
+  to minimize partial-alpha haze.
+- [x] Measured on the 10 tropical samples (1600 px working copies): partial-alpha
+  pixels dropped from roughly **15-43% each** to an average of **5.3%** (max **15.5%**).
+  The olive Pixelcut reference remains at **0.9475 binary alpha IoU / 3.11 alpha MAE**.
+- [x] Rebuilt `stockpixel/ui/background_dialog.py` as the requested batch window:
+  - `🪄 Remove BG` now opens one window listing **all queued images, checked by default**.
+  - Mode selector, color/white tolerance, and edge feather controls.
+  - `Select All` / `Clear Selection`, one primary **▶ Start Background Removal** button,
+    live progress bar, cancel support, and a completion summary.
+  - `btn_bulk` is retained as an alias of the primary start button for compatibility.
+- [x] Batch worker now receives the selected mode, saves sequentially to the sibling
+  `BG-Removed` folder, appends `_1`, `_2`, ... instead of overwriting existing files,
+  and explicitly calls `gc.collect()` after each image.
+- [x] Updated `stockpixel/ui/main_window.py`, `action_bar.py`, and
+  `tests/test_background_removal.py` for the new workflow.
+- [x] Full suite: **78 tests passing**, including new tests for intelligent detection,
+  pure-white removal, non-overwriting batch export, mode selector, and one-click
+  processing of only the selected queue items.
+- [x] Rebuilt the standalone EXE at `dist\StockPixel-AI\StockPixel-AI.exe`
+  (11/25/2026 10:45 PM) and smoke tested `--test` with exit code 0.

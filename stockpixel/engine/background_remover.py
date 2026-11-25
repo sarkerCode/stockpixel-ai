@@ -1,14 +1,18 @@
 """Offline precision background removal for flat-color artwork.
 
-The engine learns the background color from the most common border color, measures
-its real JPEG/anti-aliasing spread, and removes every pixel in that color cluster —
-including background gaps enclosed inside a pattern. The alpha mask is derived from
-the measured color distance instead of a global blur, so solid artwork stays 100%
-opaque and only true edges receive anti-aliased transparency.
+Two modes are supported:
 
-No network calls and no segmentation model are required. GrabCut was deliberately
-removed: its global color model destroys flat artwork whose subject colors share
-tones with the background.
+* **Smart** learns the background color from the whole image plus its border ring,
+  measures the real JPEG/anti-aliasing spread, and removes every pixel in that
+  color cluster — including background gaps enclosed inside a pattern.
+* **Pure white** skips color learning entirely and treats near-white pixels as the
+  background. It is faster and more accurate for genuinely white source images.
+
+The alpha mask is derived from the measured color distance instead of a global
+blur, so solid artwork stays 100% opaque and only true edges receive
+anti-aliased transparency. No network calls or segmentation models are required.
+GrabCut was deliberately removed: its global color model destroys flat artwork
+whose subject colors share tones with the background.
 """
 
 from typing import Tuple
@@ -17,6 +21,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from stockpixel.config import BG_MODE_PURE_WHITE, BG_MODE_SMART
 from stockpixel.utils.logger import logger
 
 # Higher than the old 1600 px cap: a 4x upscale of the mask created a wide,
@@ -25,84 +30,144 @@ from stockpixel.utils.logger import logger
 MAX_SEGMENTATION_DIMENSION = 3200
 
 BORDER_BAND_MAX = 12
+DETECTION_SAMPLE_SIZE = 256
+DETECTION_COLOR_BIN_SIZE = 8
+DETECTION_CLUSTER_DISTANCE = 14.0
 INITIAL_BACKGROUND_DISTANCE = 24.0
 MIN_BACKGROUND_RADIUS = 8.0
-MAX_BACKGROUND_RADIUS = 28.0
+MAX_BACKGROUND_RADIUS = 18.0
+BASE_EDGE_FACTOR = 0.8
+MAX_BASE_EDGE = 10.0
+SOFTNESS_BASE = 0.7
+SOFTNESS_PER_FEATHER = 0.35
+PURE_WHITE_RGB = (255, 255, 255)
+PURE_WHITE_RADIUS_FACTOR = 0.5
 
 
-def detect_background_color(image: Image.Image) -> Tuple[int, int, int]:
-    """Finds the dominant color of the border ring.
+def detect_background_color(
+    image: Image.Image, mode: str = BG_MODE_SMART
+) -> Tuple[int, int, int]:
+    """Finds the background color for the requested removal mode.
 
-    Uses the most frequent quantized color rather than the median, because flat
-    illustrations often have artwork touching the edges; a median would return a
-    mixture of subject and background colors.
+    Smart mode scores every quantized color by how much of the whole image and
+    of the border ring it explains. Using both signals prevents a large leaf or
+    flower that touches the edge from being mistaken for the background — the
+    failure mode of border-only detection. Pure-white mode returns a fixed
+    color without inspecting the image.
 
     Args:
         image: Source PIL image.
+        mode: ``BG_MODE_SMART`` or ``BG_MODE_PURE_WHITE``.
 
     Returns:
-        Tuple[int, int, int]: Dominant border RGB color.
+        Tuple[int, int, int]: Background RGB color.
     """
+    if mode == BG_MODE_PURE_WHITE:
+        logger.info("Pure-white mode: using fixed background color (255, 255, 255)")
+        return PURE_WHITE_RGB
+
     small = image.convert("RGB")
-    small.thumbnail((256, 256))
+    small.thumbnail((DETECTION_SAMPLE_SIZE, DETECTION_SAMPLE_SIZE))
     arr = np.asarray(small, dtype=np.uint8)
-    h, w = arr.shape[:2]
-    band = max(1, min(BORDER_BAND_MAX, min(h, w) // 16))
+    height, width = arr.shape[:2]
+    band = max(1, min(BORDER_BAND_MAX, min(height, width) // 16))
+
+    bins = (arr // DETECTION_COLOR_BIN_SIZE) * DETECTION_COLOR_BIN_SIZE + (
+        DETECTION_COLOR_BIN_SIZE // 2
+    )
     border = np.concatenate(
         [
-            arr[:band, :, :].reshape(-1, 3),
-            arr[-band:, :, :].reshape(-1, 3),
-            arr[:, :band, :].reshape(-1, 3),
-            arr[:, -band:, :].reshape(-1, 3),
+            bins[:band].reshape(-1, 3),
+            bins[-band:].reshape(-1, 3),
+            bins[:, :band].reshape(-1, 3),
+            bins[:, -band:].reshape(-1, 3),
         ],
         axis=0,
     )
 
-    # Quantize into 8-value bins and pick the most populated bin.
-    bins = border // 8
-    patterns, counts = np.unique(bins, axis=0, return_counts=True)
-    dominant = patterns[int(np.argmax(counts))]
+    colors, counts = np.unique(bins.reshape(-1, 3), axis=0, return_counts=True)
+    border_colors, border_counts = np.unique(border, axis=0, return_counts=True)
 
-    # Use the median of actual pixels in the dominant bin, not the bin center,
-    # so uniform colors are detected exactly (e.g. pure white = 255,255,255).
-    in_bin = np.all(bins == dominant, axis=1)
-    color = tuple(int(v) for v in np.median(border[in_bin], axis=0))
-    logger.info(f"Detected background color: {color}")
+    lab_colors = _rgb_to_lab(colors)
+    lab_border = _rgb_to_lab(border_colors)
+
+    best_score = -1.0
+    best_index = 0
+    for index in range(len(colors)):
+        whole_distance = np.linalg.norm(lab_colors - lab_colors[index], axis=1)
+        border_distance = np.linalg.norm(lab_border - lab_colors[index], axis=1)
+        whole_share = float(counts[whole_distance <= DETECTION_CLUSTER_DISTANCE].sum()) / float(
+            counts.sum()
+        )
+        border_share = float(
+            border_counts[border_distance <= DETECTION_CLUSTER_DISTANCE].sum()
+        ) / float(border_counts.sum())
+        score = whole_share + border_share
+        if score > best_score:
+            best_score = score
+            best_index = index
+
+    center_lab = lab_colors[best_index]
+    cluster_distances = np.linalg.norm(lab_colors - center_lab, axis=1)
+    cluster_colors = colors[cluster_distances <= DETECTION_CLUSTER_DISTANCE]
+
+    mask = np.zeros(arr.shape[:2], dtype=bool)
+    for color in cluster_colors:
+        mask |= np.all(bins == color, axis=2)
+    if not np.any(mask):
+        mask = np.ones(arr.shape[:2], dtype=bool)
+
+    color = tuple(int(v) for v in np.median(arr[mask], axis=0))
+    logger.info(
+        f"Detected background color: {color} "
+        f"(coverage score={best_score:.2f}, mode={mode})"
+    )
     return color
 
 
-def _estimate_background_radius(distance: np.ndarray, tolerance: int) -> float:
+def _rgb_to_lab(colors: np.ndarray) -> np.ndarray:
+    """Converts an (N, 3) uint8 RGB array to float32 Lab values."""
+    contiguous = np.ascontiguousarray(colors.astype(np.uint8)).reshape(-1, 1, 3)
+    return cv2.cvtColor(contiguous, cv2.COLOR_RGB2LAB).reshape(-1, 3).astype(np.float32)
+
+
+def _estimate_background_radius(
+    distance: np.ndarray, tolerance: int, mode: str = BG_MODE_SMART
+) -> float:
     """Measures how far the real background color spreads in Lab space.
 
     JPEG compression and anti-aliasing create several near-background shades. A
     fixed threshold either leaves cream haze or eats pale artwork. The 99.5th
-    percentile of the near-background border pixels captures the real cluster.
+    percentile of the whole near-background cluster captures the real spread
+    while a tighter upper bound keeps the partial-alpha band small on textured
+    artwork.
 
     Args:
         distance: Lab distance map from the detected background color.
         tolerance: Upper bound from the UI slider.
+        mode: Removal mode selecting smart or fixed-white estimation.
 
     Returns:
         float: Background cluster radius in Lab units.
     """
-    height, width = distance.shape
-    band = max(1, min(BORDER_BAND_MAX, min(height, width) // 16))
-    border = np.concatenate(
-        [
-            distance[:band].ravel(),
-            distance[-band:].ravel(),
-            distance[:, :band].ravel(),
-            distance[:, -band:].ravel(),
-        ]
-    )
-    core = border[border <= INITIAL_BACKGROUND_DISTANCE]
+    tolerance_radius = max(1.0, float(tolerance))
+    if mode == BG_MODE_PURE_WHITE:
+        return min(
+            tolerance_radius,
+            max(MIN_BACKGROUND_RADIUS, tolerance_radius * PURE_WHITE_RADIUS_FACTOR),
+        )
+
+    # Measure the whole near-background cluster, not just the border ring. On
+    # seamless patterns the border can be dominated by motif colors; the full
+    # distribution captures the true JPEG/anti-alias spread of the background.
+    core = distance[distance <= INITIAL_BACKGROUND_DISTANCE]
     radius = (
         float(np.percentile(core, 99.5) + 2.0)
         if core.size
         else MIN_BACKGROUND_RADIUS
     )
     radius = min(MAX_BACKGROUND_RADIUS, max(MIN_BACKGROUND_RADIUS, radius))
-    return min(radius, max(1.0, float(tolerance)))
+    return min(radius, tolerance_radius)
 
 
 def remove_background(
@@ -110,19 +175,22 @@ def remove_background(
     tolerance: int = 32,
     feather: int = 2,
     use_grabcut: bool = False,
+    mode: str = BG_MODE_SMART,
 ) -> Image.Image:
-    """Removes the learned background color and returns a full-resolution RGBA image.
+    """Removes the selected background and returns a full-resolution RGBA image.
 
     Every pixel inside the measured background-color cluster becomes transparent,
-    including gaps enclosed inside a seamless pattern. Every distinct subject color
-    remains fully opaque; alpha is applied only across the narrow anti-aliased
-    boundary. `use_grabcut` is kept for API compatibility and is ignored.
+    including gaps enclosed inside a seamless pattern. Every distinct subject
+    color remains fully opaque; alpha is applied only across the narrow
+    anti-aliased boundary. ``use_grabcut`` is kept for API compatibility and is
+    ignored.
 
     Args:
         image: Source PIL image (RGB/RGBA).
         tolerance: Upper bound for the measured background color radius (0-100).
         feather: Edge softness (0-6). 2 is the balanced default.
         use_grabcut: Deprecated, ignored.
+        mode: ``BG_MODE_SMART`` or ``BG_MODE_PURE_WHITE``.
 
     Returns:
         Image.Image: RGBA image with a transparent background.
@@ -142,20 +210,24 @@ def remove_background(
         else original_rgb
     )
 
-    bg_color = detect_background_color(image)
+    effective_mode = mode if mode == BG_MODE_PURE_WHITE else BG_MODE_SMART
+    bg_color = detect_background_color(image, mode=effective_mode)
     bg_lab = cv2.cvtColor(np.uint8([[bg_color]]), cv2.COLOR_RGB2LAB)[0, 0].astype(
         np.float32
     )
     lab = cv2.cvtColor(small_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
     distance = np.linalg.norm(lab - bg_lab, axis=2)
 
-    radius = _estimate_background_radius(distance, tolerance)
+    radius = _estimate_background_radius(distance, tolerance, mode=effective_mode)
 
     # Smoothstep over a narrow band gives clean anti-aliased edges without the
     # global Gaussian blur that previously made most of the artwork semi-transparent.
-    # Default feather=2 -> 1.4x band, tuned against the Pixelcut reference output.
-    base_edge = max(6.0, min(18.0, radius * 1.4))
-    softness = 0.7 + 0.35 * max(0.0, min(6.0, float(feather)))
+    base_edge = max(6.0, min(MAX_BASE_EDGE, radius * BASE_EDGE_FACTOR))
+    clamped_feather = max(0.0, min(6.0, float(feather)))
+    if effective_mode == BG_MODE_PURE_WHITE:
+        softness = 0.5 + 0.25 * clamped_feather
+    else:
+        softness = SOFTNESS_BASE + SOFTNESS_PER_FEATHER * clamped_feather
     edge_width = max(1.0, base_edge * softness)
     ramp = np.clip((distance - radius) / edge_width, 0.0, 1.0)
     alpha_small = (ramp * ramp * (3.0 - 2.0 * ramp)).astype(np.float32)
@@ -169,7 +241,7 @@ def remove_background(
         alpha = np.minimum(alpha, existing_alpha.astype(np.float32) / 255.0)
     alpha_8 = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
 
-    # Decontaminate only genuine edge pixels so cream/white halos disappear.
+    # Decontaminate only genuine edge pixels so white/cream halos disappear.
     output_rgb = original_rgb.copy()
     edge = (alpha > 0.05) & (alpha < 0.95)
     if np.any(edge):
@@ -182,8 +254,8 @@ def remove_background(
 
     result = Image.fromarray(np.dstack((output_rgb, alpha_8)), mode="RGBA")
     logger.info(
-        f"Background removed: {width}x{height}, color={bg_color}, "
-        f"radius={radius:.1f}, edge={edge_width:.1f}, "
+        f"Background removed: {width}x{height}, mode={effective_mode}, "
+        f"color={bg_color}, radius={radius:.1f}, edge={edge_width:.1f}, "
         f"transparent_pixels={int(np.count_nonzero(alpha_8 == 0))}"
     )
     return result

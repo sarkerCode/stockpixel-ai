@@ -1,28 +1,36 @@
-"""Offline Background Removal dialog with live preview and transparent PNG export."""
+"""Batch background removal window with image selection, modes, and progress."""
 
 from pathlib import Path
 from typing import List, Optional, Tuple
+
+import gc
 from PIL import Image
 from PySide6.QtCore import QThread, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox,
+    QAbstractItemView,
+    QComboBox,
     QDialog,
-    QFileDialog,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
-    QScrollArea,
     QSlider,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from stockpixel.config import (
+    BACKGROUND_MODES,
+    BG_MODE_PURE_WHITE,
+    BG_MODE_SMART,
     COLOR_BORDER,
     COLOR_ERROR,
     COLOR_TEXT_SECONDARY,
+    DEFAULT_BG_MODE,
     bg_output_dir,
 )
 from stockpixel.core.queue_manager import ImageItem, QueueManager
@@ -31,48 +39,8 @@ from stockpixel.engine.image_utils import load_image
 from stockpixel.utils.logger import logger
 
 
-class BackgroundRemovalWorker(QThread):
-    """Runs background segmentation off the GUI thread."""
-
-    finished = Signal(object, int)  # RGBA Image, generation token
-    error = Signal(str)
-
-    def __init__(
-        self,
-        image: Image.Image,
-        tolerance: int,
-        feather: int,
-        use_grabcut: bool,
-        generation: int,
-        parent=None,
-    ):
-        super().__init__(parent)
-        self.image = image
-        self.tolerance = tolerance
-        self.feather = feather
-        self.use_grabcut = use_grabcut
-        self.generation = generation
-
-    def run(self):
-        if self.isInterruptionRequested():
-            return
-        try:
-            result = remove_background(
-                self.image,
-                tolerance=self.tolerance,
-                feather=self.feather,
-                use_grabcut=self.use_grabcut,
-            )
-            if self.isInterruptionRequested():
-                return
-            self.finished.emit(result, self.generation)
-        except Exception as exc:
-            if not self.isInterruptionRequested():
-                self.error.emit(str(exc))
-
-
 class BackgroundBatchWorker(QThread):
-    """Sequentially removes backgrounds from many queued images into PNG files."""
+    """Sequentially removes backgrounds from selected queued images into PNG files."""
 
     progress = Signal(int, int, str)
     finished = Signal(int, int)  # exported, failed
@@ -82,7 +50,8 @@ class BackgroundBatchWorker(QThread):
         jobs: List[Tuple[Path, str]],
         tolerance: int,
         feather: int,
-        use_grabcut: bool,
+        use_grabcut: bool = False,
+        mode: str = BG_MODE_SMART,
         parent=None,
     ):
         super().__init__(parent)
@@ -90,12 +59,15 @@ class BackgroundBatchWorker(QThread):
         self.tolerance = tolerance
         self.feather = feather
         self.use_grabcut = use_grabcut
+        self.mode = mode
         self._cancelled = False
 
     def cancel(self) -> None:
+        """Requests cooperative cancellation after the current image completes."""
         self._cancelled = True
 
     def run(self):
+        """Processes jobs one at a time, releasing image arrays after each file."""
         exported = 0
         failed = 0
         total = len(self.jobs)
@@ -111,357 +83,379 @@ class BackgroundBatchWorker(QThread):
                         tolerance=self.tolerance,
                         feather=self.feather,
                         use_grabcut=self.use_grabcut,
+                        mode=self.mode,
                     )
-                    stem = Path(label).stem
                     out_dir = bg_output_dir(path)
                     out_dir.mkdir(parents=True, exist_ok=True)
-                    result.save(out_dir / f"{stem}_nobg.png", format="PNG", optimize=True)
+                    target = _unique_output_path(out_dir, Path(label).stem)
+                    result.save(target, format="PNG", optimize=True)
                     exported += 1
                     del image, result
+                    gc.collect()
                 except Exception as exc:
                     failed += 1
                     logger.error(f"Background batch failed for {label}: {exc}")
+                    gc.collect()
         finally:
             self.finished.emit(exported, failed)
 
 
-class BackgroundDialog(QDialog):
-    """Interactive dialog for removing image backgrounds and exporting transparent PNG."""
+def _unique_output_path(directory: Path, stem: str) -> Path:
+    """Returns a non-overwriting ``*_nobg.png`` path in ``directory``."""
+    candidate = directory / f"{stem}_nobg.png"
+    suffix = 1
+    while candidate.exists():
+        candidate = directory / f"{stem}_nobg_{suffix}.png"
+        suffix += 1
+    return candidate
 
-    def __init__(self, item: ImageItem, queue_manager: Optional[QueueManager] = None, parent=None):
+
+class BackgroundDialog(QDialog):
+    """Window for selecting queued images and starting background removal in bulk."""
+
+    COL_CHECK = 0
+    COL_IMAGE = 1
+    COL_SIZE = 2
+    COL_FOLDER = 3
+
+    def __init__(
+        self,
+        item: Optional[ImageItem] = None,
+        queue_manager: Optional[QueueManager] = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.item = item
         self.queue_manager = queue_manager
-        self.setWindowTitle(f"StockPixel AI - Background Removal: {item.filename}")
+        self._items = queue_manager.items if queue_manager is not None else (
+            [item] if item is not None else []
+        )
+
+        self.setWindowTitle("StockPixel AI - Batch Background Removal")
         self.resize(900, 680)
-        self.setMinimumSize(760, 520)
+        self.setMinimumSize(780, 540)
 
-        self.source_path = item.path
-        if item.output_paths:
-            for path in item.output_paths:
-                if path.exists():
-                    self.source_path = path
-                    break
-
+        # Kept as aliases for older callers/tests that inspected the preview dialog.
+        self._worker = None
         self.loaded_image: Optional[Image.Image] = None
         self.result_image: Optional[Image.Image] = None
-        self._preview_bytes: Optional[bytes] = None
-        self._worker: Optional[BackgroundRemovalWorker] = None
         self._batch_worker: Optional[BackgroundBatchWorker] = None
-        self._generation = 0
-        self._pending = False
 
-        self._load_source_image()
         self._init_ui()
-        self._run_async()
-
-    def _load_source_image(self):
-        try:
-            with Image.open(self.source_path) as img:
-                self.loaded_image = img.copy()
-        except Exception as exc:
-            logger.error(f"Failed to load image for background removal: {exc}")
+        self._populate_queue()
 
     def _init_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(10)
 
-        title = QLabel(f"Remove Background: {self.source_path.name}", self)
+        title = QLabel("Remove Backgrounds from Queued Images", self)
         title.setStyleSheet("font-size: 15px; font-weight: 700;")
         root.addWidget(title)
 
-        splitter = QWidget(self)
-        columns = QHBoxLayout(splitter)
-        columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(14)
+        intro = QLabel(
+            "All queued images are selected by default. Uncheck any image you want "
+            "to skip, choose a mode, then start the batch.",
+            self,
+        )
+        intro.setObjectName("labelSecondary")
+        intro.setWordWrap(True)
+        root.addWidget(intro)
 
-        # Left: controls
-        controls = QWidget(self)
-        form = QVBoxLayout(controls)
-        form.setContentsMargins(0, 0, 0, 0)
-        form.setSpacing(12)
+        settings = QWidget(self)
+        settings_row = QHBoxLayout(settings)
+        settings_row.setContentsMargins(0, 0, 0, 0)
+        settings_row.setSpacing(12)
 
-        tol_row = QHBoxLayout()
+        mode_box = QHBoxLayout()
+        mode_box.addWidget(QLabel("Mode:", self))
+        self.combo_mode = QComboBox(self)
+        for value, label in BACKGROUND_MODES:
+            self.combo_mode.addItem(label, value)
+        default_index = self.combo_mode.findData(DEFAULT_BG_MODE)
+        self.combo_mode.setCurrentIndex(max(0, default_index))
+        self.combo_mode.currentIndexChanged.connect(self._on_mode_changed)
+        mode_box.addWidget(self.combo_mode, stretch=1)
+        settings_row.addLayout(mode_box, stretch=2)
+
+        tol_box = QHBoxLayout()
+        self.lbl_tol_title = QLabel("Color Tolerance:", self)
         self.lbl_tol = QLabel("32", self)
         self.lbl_tol.setStyleSheet("font-weight: 600; min-width: 30px;")
         self.slider_tol = QSlider(Qt.Horizontal, self)
         self.slider_tol.setRange(0, 100)
         self.slider_tol.setValue(32)
         self.slider_tol.valueChanged.connect(self._on_param_changed)
-        tol_row.addWidget(QLabel("Color Tolerance:", self))
-        tol_row.addWidget(self.slider_tol, stretch=1)
-        tol_row.addWidget(self.lbl_tol)
-        form.addLayout(tol_row)
+        tol_box.addWidget(self.lbl_tol_title)
+        tol_box.addWidget(self.slider_tol, stretch=1)
+        tol_box.addWidget(self.lbl_tol)
+        settings_row.addLayout(tol_box, stretch=2)
 
-        feat_row = QHBoxLayout()
+        feather_box = QHBoxLayout()
+        feather_box.addWidget(QLabel("Edge Feather:", self))
         self.lbl_feather = QLabel("2 px", self)
-        self.lbl_feather.setStyleSheet("font-weight: 600; min-width: 30px;")
+        self.lbl_feather.setStyleSheet("font-weight: 600; min-width: 34px;")
         self.slider_feather = QSlider(Qt.Horizontal, self)
         self.slider_feather.setRange(0, 6)
         self.slider_feather.setValue(2)
         self.slider_feather.valueChanged.connect(self._on_param_changed)
-        feat_row.addWidget(QLabel("Edge Feather:", self))
-        feat_row.addWidget(self.slider_feather, stretch=1)
-        feat_row.addWidget(self.lbl_feather)
-        form.addLayout(feat_row)
+        feather_box.addWidget(self.slider_feather, stretch=1)
+        feather_box.addWidget(self.lbl_feather)
+        settings_row.addLayout(feather_box, stretch=1)
 
-        flag_row = QHBoxLayout()
-        flag_info = QLabel(
-            "Mode: precision border-connected segmentation. Subject colors stay fully opaque.",
-            self,
+        root.addWidget(settings)
+
+        self.table = QTableWidget(0, 4, self)
+        self.table.setHorizontalHeaderLabels(["✓", "Image", "Dimensions", "Source folder"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.horizontalHeader().setSectionResizeMode(self.COL_CHECK, QHeaderView.Fixed)
+        self.table.setColumnWidth(self.COL_CHECK, 44)
+        self.table.horizontalHeader().setSectionResizeMode(self.COL_IMAGE, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(
+            self.COL_SIZE, QHeaderView.ResizeToContents
         )
-        flag_info.setObjectName("labelSecondary")
-        flag_row.addWidget(flag_info)
-        form.addLayout(flag_row)
+        self.table.horizontalHeader().setSectionResizeMode(
+            self.COL_FOLDER, QHeaderView.ResizeToContents
+        )
+        self.table.itemChanged.connect(self._on_selection_changed)
+        root.addWidget(self.table, stretch=1)
 
-        self.btn_reapply = QPushButton("🔄 Re-apply", self)
-        self.btn_reapply.clicked.connect(self._run_async)
-        form.addWidget(self.btn_reapply)
+        selection_row = QHBoxLayout()
+        self.btn_select_all = QPushButton("Select All", self)
+        self.btn_select_all.clicked.connect(self._select_all)
+        selection_row.addWidget(self.btn_select_all)
 
-        self.lbl_status = QLabel("⏳ Removing background...", self)
-        self.lbl_status.setObjectName("labelSecondary")
-        self.lbl_status.setWordWrap(True)
-        form.addWidget(self.lbl_status)
+        self.btn_clear_selection = QPushButton("Clear Selection", self)
+        self.btn_clear_selection.clicked.connect(self._clear_selection)
+        selection_row.addWidget(self.btn_clear_selection)
+
+        self.lbl_selected = QLabel("0 selected", self)
+        self.lbl_selected.setObjectName("labelSecondary")
+        selection_row.addWidget(self.lbl_selected)
+        selection_row.addStretch()
+        root.addLayout(selection_row)
 
         notice = QLabel(
-            "Best results: flat artwork on a uniform white, cream, or solid-color "
-            "background. The real background shade is learned from the image border; "
-            "background-colored gaps inside patterns are cleared too. Fully offline.",
+            "Transparent PNGs are saved automatically beside the source folder in "
+            "BG-Removed. Existing files are never overwritten. Fully offline / CPU only.",
             self,
         )
         notice.setObjectName("labelSecondary")
         notice.setWordWrap(True)
         notice.setStyleSheet(f"color: {COLOR_TEXT_SECONDARY}; font-size: 11px;")
-        form.addWidget(notice)
+        root.addWidget(notice)
 
-        self.btn_export = QPushButton("💾 Export Transparent PNG...", self)
-        self.btn_export.setObjectName("primaryButton")
-        self.btn_export.setEnabled(False)
-        self.btn_export.clicked.connect(self._on_export)
-        form.addWidget(self.btn_export)
+        self.lbl_status = QLabel("Ready.", self)
+        self.lbl_status.setObjectName("labelSecondary")
+        self.lbl_status.setWordWrap(True)
+        # Compatibility alias for callers that read the old bulk status label.
+        self.lbl_bulk = self.lbl_status
+        root.addWidget(self.lbl_status)
 
-        self.btn_bulk = QPushButton("📦 Remove BG from All in Queue...", self)
-        self.btn_bulk.setEnabled(bool(self.queue_manager and len(self.queue_manager) > 1))
-        self.btn_bulk.setToolTip("Batch-export transparent PNGs for every queued image.")
-        self.btn_bulk.clicked.connect(self._on_bulk)
-        form.addWidget(self.btn_bulk)
+        self.progress_bar = QProgressBar(self)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        root.addWidget(self.progress_bar)
 
-        self.lbl_bulk = QLabel("", self)
-        self.lbl_bulk.setObjectName("labelSecondary")
-        self.lbl_bulk.setWordWrap(True)
-        form.addWidget(self.lbl_bulk)
+        action_row = QHBoxLayout()
+        action_row.addStretch()
 
-        form.addStretch()
+        self.btn_cancel = QPushButton("Cancel", self)
+        self.btn_cancel.setEnabled(False)
+        self.btn_cancel.clicked.connect(self._on_cancel)
+        action_row.addWidget(self.btn_cancel)
 
-        columns.addWidget(controls, stretch=1)
+        self.btn_close = QPushButton("Close", self)
+        self.btn_close.clicked.connect(self.reject)
+        action_row.addWidget(self.btn_close)
 
-        # Right: preview
-        preview_box = QWidget(self)
-        preview_layout = QVBoxLayout(preview_box)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setAlignment(Qt.AlignCenter)
-        scroll.setStyleSheet(f"border: 1px solid {COLOR_BORDER}; border-radius: 8px;")
-        self.lbl_preview = QLabel(self)
-        self.lbl_preview.setAlignment(Qt.AlignCenter)
-        self.lbl_preview.setText("Preview will appear here.")
-        scroll.setWidget(self.lbl_preview)
-        preview_layout.addWidget(scroll)
-        columns.addWidget(preview_box, stretch=2)
+        self.btn_start = QPushButton("▶ Start Background Removal", self)
+        self.btn_start.setObjectName("primaryButton")
+        self.btn_start.clicked.connect(self._on_start)
+        action_row.addWidget(self.btn_start)
 
-        root.addWidget(splitter, stretch=1)
+        # Compatibility alias: older tests/callers looked for `btn_bulk`.
+        self.btn_bulk = self.btn_start
+        root.addLayout(action_row)
 
-        close_row = QHBoxLayout()
-        close_row.addStretch()
-        btn_close = QPushButton("Close", self)
-        btn_close.clicked.connect(self.accept)
-        close_row.addWidget(btn_close)
-        root.addLayout(close_row)
+    def _populate_queue(self) -> None:
+        """Loads all queued items into a checkable table, all checked by default."""
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(self._items))
+        for row, source_item in enumerate(self._items):
+            check_item = QTableWidgetItem()
+            check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            check_item.setCheckState(Qt.Checked)
+            self.table.setItem(row, self.COL_CHECK, check_item)
+
+            name_item = QTableWidgetItem(source_item.filename)
+            name_item.setToolTip(str(source_item.path))
+            self.table.setItem(row, self.COL_IMAGE, name_item)
+
+            size_item = QTableWidgetItem(source_item.dimensions_str)
+            size_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row, self.COL_SIZE, size_item)
+
+            folder_item = QTableWidgetItem(str(source_item.path.parent))
+            folder_item.setToolTip(str(source_item.path.parent))
+            self.table.setItem(row, self.COL_FOLDER, folder_item)
+
+            if self.item is not None and source_item.path == self.item.path:
+                self.table.selectRow(row)
+
+        self.table.blockSignals(False)
+        self._update_selection_label()
+
+    def _on_mode_changed(self, _index: int = 0) -> None:
+        is_pure_white = self.combo_mode.currentData() == BG_MODE_PURE_WHITE
+        self.lbl_tol_title.setText("White Tolerance:" if is_pure_white else "Color Tolerance:")
 
     def _on_param_changed(self, _value: int = 0):
         if self.sender() is self.slider_tol:
             self.lbl_tol.setText(str(self.slider_tol.value()))
         elif self.sender() is self.slider_feather:
             self.lbl_feather.setText(f"{self.slider_feather.value()} px")
-        self._run_async()
 
-    def _stop_worker(self, timeout_ms: int = 5000) -> None:
-        worker = self._worker
-        if not worker or not worker.isRunning():
-            return
-        worker.requestInterruption()
-        try:
-            worker.finished.disconnect()
-            worker.error.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-        worker.wait(timeout_ms)
+    def _on_selection_changed(self, _item: QTableWidgetItem) -> None:
+        self._update_selection_label()
+        if not self._is_running():
+            self.btn_start.setEnabled(self._selected_count() > 0)
 
-    def _run_async(self):
-        if not self.loaded_image:
-            self.lbl_status.setText("Cannot load source image.")
-            return
-        if self._worker and self._worker.isRunning():
-            self._pending = True
-            return
-
-        self._generation += 1
-        self.lbl_status.setText("⏳ Removing background... please wait.")
-        self.btn_export.setEnabled(False)
-        self.btn_reapply.setEnabled(False)
-
-        worker = BackgroundRemovalWorker(
-            image=self.loaded_image,
-            tolerance=self.slider_tol.value(),
-            feather=self.slider_feather.value(),
-            use_grabcut=False,
-            generation=self._generation,
-            parent=self,
-        )
-        self._worker = worker
-        worker.finished.connect(self._on_finished)
-        worker.error.connect(self._on_error)
-        worker.start()
-
-    def _on_finished(self, result: Image.Image, generation: int):
-        if generation != self._generation:
-            return
-
-        self.result_image = result
-        self.btn_reapply.setEnabled(True)
-        self.lbl_status.setText(
-            f"✅ Background removed — RGBA {result.width} × {result.height} px"
+    def _update_selection_label(self) -> None:
+        count = self._selected_count()
+        self.lbl_selected.setText(
+            f"{count} of {self.table.rowCount()} selected"
         )
 
-        try:
-            preview = result.copy()
-            preview.thumbnail((900, 900))
-            self._preview_bytes = preview.tobytes()
-            qimg = QImage(
-                self._preview_bytes,
-                preview.width,
-                preview.height,
-                preview.width * 4,
-                QImage.Format_RGBA8888,
-            )
-            art = QPixmap.fromImage(qimg)
-            canvas = QPixmap(preview.width, preview.height)
-            painter = QPainter(canvas)
-            tile = 16
-            for y in range(0, preview.height, tile):
-                for x in range(0, preview.width, tile):
-                    color = (
-                        QColor(255, 255, 255)
-                        if ((x // tile) + (y // tile)) % 2 == 0
-                        else QColor(203, 213, 225)
-                    )
-                    painter.fillRect(x, y, tile, tile, color)
-            painter.drawPixmap(0, 0, art)
-            painter.end()
-            self.lbl_preview.setPixmap(
-                canvas.scaled(720, 720, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            )
-        except Exception as exc:
-            logger.warning(f"Could not render background-removal preview: {exc}")
+    def _selected_count(self) -> int:
+        count = 0
+        for row in range(self.table.rowCount()):
+            check_item = self.table.item(row, self.COL_CHECK)
+            if check_item is not None and check_item.checkState() == Qt.Checked:
+                count += 1
+        return count
 
-        self.btn_export.setEnabled(True)
-        self._flush_pending()
+    def _select_all(self) -> None:
+        for row in range(self.table.rowCount()):
+            check_item = self.table.item(row, self.COL_CHECK)
+            if check_item is not None:
+                check_item.setCheckState(Qt.Checked)
 
-    def _on_error(self, message: str):
-        logger.error(f"Background removal failed: {message}")
-        self.lbl_status.setText(
-            f"<span style='color:{COLOR_ERROR};'>Error: {message}</span>"
-        )
-        self.btn_reapply.setEnabled(True)
-        self.btn_export.setEnabled(False)
-        self._flush_pending()
+    def _clear_selection(self) -> None:
+        for row in range(self.table.rowCount()):
+            check_item = self.table.item(row, self.COL_CHECK)
+            if check_item is not None:
+                check_item.setCheckState(Qt.Unchecked)
 
-    def _flush_pending(self) -> None:
-        if self._pending:
-            self._pending = False
-            self._run_async()
+    def _is_running(self) -> bool:
+        return bool(self._batch_worker and self._batch_worker.isRunning())
 
-    def _on_export(self):
-        if not self.result_image:
-            return
-        target_dir = bg_output_dir(self.source_path)
-        target_dir.mkdir(parents=True, exist_ok=True)
-        default = str(target_dir / f"{self.source_path.stem}_nobg.png")
-        target, _ = QFileDialog.getSaveFileName(
-            self,
-            "Export Transparent PNG",
-            default,
-            "PNG Image (*.png);;All Files (*.*)",
-        )
-        if not target:
-            return
-        path = Path(target)
-        if path.suffix.lower() != ".png":
-            path = path.with_suffix(".png")
-        try:
-            self.result_image.save(path, format="PNG", optimize=True)
-            QMessageBox.information(
-                self, "Export Successful", f"Transparent PNG saved:\n\n{path.name}"
-            )
-        except Exception as exc:
-            QMessageBox.critical(self, "Export Error", f"Failed to save PNG:\n{exc}")
+    def _set_running(self, running: bool) -> None:
+        self.btn_start.setEnabled(not running and self._selected_count() > 0)
+        self.btn_cancel.setEnabled(running)
+        self.btn_close.setEnabled(not running)
+        self.btn_select_all.setEnabled(not running)
+        self.btn_clear_selection.setEnabled(not running)
+        self.combo_mode.setEnabled(not running)
+        self.slider_tol.setEnabled(not running)
+        self.slider_feather.setEnabled(not running)
+        self.table.setEnabled(not running)
 
-    def _on_bulk(self):
-        if not self.queue_manager:
-            return
+    def _source_for_item(self, item: ImageItem) -> Path:
+        """Prefers an existing processed output, otherwise uses the source file."""
+        source = item.path
+        if item.output_paths:
+            for path in item.output_paths:
+                if path.exists():
+                    source = path
+                    break
+        return source
 
+    def _selected_jobs(self) -> List[Tuple[Path, str]]:
         jobs: List[Tuple[Path, str]] = []
-        for item in self.queue_manager.items:
-            source = item.path
-            if item.output_paths:
-                for path in item.output_paths:
-                    if path.exists():
-                        source = path
-                        break
+        for row in range(self.table.rowCount()):
+            check_item = self.table.item(row, self.COL_CHECK)
+            if check_item is None or check_item.checkState() != Qt.Checked:
+                continue
+            if row >= len(self._items):
+                continue
+            source = self._source_for_item(self._items[row])
             if source.exists():
                 jobs.append((source, source.name))
-        if not jobs:
-            QMessageBox.information(self, "Batch Background", "No valid images in the queue.")
+        return jobs
+
+    def _on_start(self):
+        if self._is_running():
             return
+        jobs = self._selected_jobs()
+        if not jobs:
+            QMessageBox.information(
+                self, "Batch Background", "No valid images are selected."
+            )
+            return
+
+        self._set_running(True)
+        self.progress_bar.setRange(0, len(jobs))
+        self.progress_bar.setValue(0)
+        self.lbl_status.setText(f"⏳ Starting {len(jobs)} image(s)...")
 
         worker = BackgroundBatchWorker(
             jobs=jobs,
             tolerance=self.slider_tol.value(),
             feather=self.slider_feather.value(),
             use_grabcut=False,
+            mode=self.combo_mode.currentData(),
             parent=self,
         )
         self._batch_worker = worker
-        self.btn_bulk.setEnabled(False)
-        worker.progress.connect(
-            lambda current, total, label: self.lbl_bulk.setText(
-                f"⏳ {current}/{total}: {label}"
-            )
-        )
+        worker.progress.connect(self._on_progress)
         worker.finished.connect(self._on_batch_finished)
         worker.start()
 
+    # Compatibility alias for older callers/tests.
+    def _on_bulk(self):
+        self._on_start()
+
+    def _on_progress(self, current: int, total: int, label: str) -> None:
+        self.progress_bar.setRange(0, total)
+        self.progress_bar.setValue(current)
+        self.lbl_status.setText(f"⏳ {current}/{total}: {label}")
+        for row in range(self.table.rowCount()):
+            if row < len(self._items) and self._items[row].filename == label:
+                self.table.selectRow(row)
+                break
+
     def _on_batch_finished(self, exported: int, failed: int):
-        self.btn_bulk.setEnabled(True)
-        self.lbl_bulk.setText(f"✅ Batch complete: {exported} PNGs saved, {failed} failed.")
+        self.progress_bar.setValue(self.progress_bar.maximum())
+        status = f"✅ Complete: {exported} PNG(s) saved in BG-Removed, {failed} failed."
+        self.lbl_status.setText(status)
+        self._set_running(False)
         QMessageBox.information(
             self,
             "Batch Background Removal Complete",
             f"Exported {exported} transparent PNG(s).\nFailed: {failed}",
         )
 
-    def closeEvent(self, event):
-        self._stop_worker()
+    def _on_cancel(self):
         if self._batch_worker and self._batch_worker.isRunning():
             self._batch_worker.cancel()
-            self._batch_worker.wait(5000)
+            self.lbl_status.setText("⏸ Stopping after the current image...")
+            self.btn_cancel.setEnabled(False)
+
+    def _stop_worker(self, timeout_ms: int = 5000) -> None:
+        """Stops any active batch worker safely."""
+        worker = self._batch_worker
+        if worker and worker.isRunning():
+            worker.cancel()
+            worker.wait(timeout_ms)
+
+    def closeEvent(self, event):
+        self._stop_worker()
         event.accept()
 
     def reject(self):
         self._stop_worker()
-        if self._batch_worker and self._batch_worker.isRunning():
-            self._batch_worker.cancel()
-            self._batch_worker.wait(5000)
         super().reject()
