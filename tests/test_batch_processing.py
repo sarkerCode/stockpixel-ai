@@ -527,6 +527,7 @@ def test_batch_worker_png_adobe_preset(qtbot, tmp_path: Path, temp_output_dir: P
 
     with qtbot.waitSignal(worker.batch_finished, timeout=60000):
         worker.start()
+    assert worker.wait(5000)
 
     assert finished == [(1, 1, 0)]
     item = pending[0][1]
@@ -569,3 +570,33 @@ def test_logger_has_file_handler():
     assert any(
         isinstance(h, logging.handlers.RotatingFileHandler) for h in logger.handlers
     )
+
+def test_batch_worker_oversize_png_warning(qtbot, tmp_path, temp_output_dir, monkeypatch):
+    """Oversized preset PNG completes with a warning, file kept."""
+    import stockpixel.core.worker as worker_mod
+    from stockpixel.config import OUTPUT_PRESET_PNG_TO_PNG_5X, PRESET_PNG_PASS_MODELS
+
+    monkeypatch.setattr(worker_mod, "STOCK_MAX_MB", 0.0001)
+    src = tmp_path / "tiny.png"
+    Image.new("RGBA", (64, 64), (255, 255, 255, 255)).save(src)
+    qm = QueueManager()
+    assert qm.add_file(src)[0]
+    pending = qm.get_pending_items()
+    worker = BatchWorker(
+        items=pending,
+        scale_factor=5,
+        output_format=OUTPUT_PRESET_PNG_TO_PNG_5X,
+        output_dir=temp_output_dir,
+        pass_models=PRESET_PNG_PASS_MODELS,
+        allow_below_min_mp=True,
+        tile_size=64,
+        tile_overlap=8,
+    )
+    with qtbot.waitSignal(worker.batch_finished, timeout=60000):
+        worker.start()
+    assert worker.wait(5000)
+    item = pending[0][1]
+    assert item.status == "Completed"
+    assert item.output_paths[0].exists()
+    assert len(item.output_warnings) == 1
+    assert "exceeds" in item.output_warnings[0] and "MB" in item.output_warnings[0]

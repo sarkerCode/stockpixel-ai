@@ -22,6 +22,7 @@ class ImageItem:
     status: str = "Pending"
     error_message: str = ""
     output_paths: List[Path] = field(default_factory=list)
+    output_warnings: List[str] = field(default_factory=list)
 
     @property
     def dimensions_str(self) -> str:

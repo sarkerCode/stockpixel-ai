@@ -19,6 +19,7 @@ from stockpixel.config import (
     OUTPUT_PRESET_PNG_TO_PNG_5X,
     PRESET_JPG_PASS_MODELS,
     PRESET_PNG_PASS_MODELS,
+    STOCK_MAX_MB,
     UPSCALED_FOLDER_NAME,
 )
 from stockpixel.core.exporter import ImageExporter
@@ -283,6 +284,13 @@ class BatchWorker(QThread):
                     item.status = "Completed"
                     item.output_paths = saved_paths
                     item.error_message = ""
+                    item.output_warnings = [
+                        f"{p.name} exceeds {STOCK_MAX_MB:.0f} MB "
+                        f"({p.stat().st_size / (1024 * 1024):.1f} MB) - kept for "
+                        f"Dreamstime, too large for Adobe Stock."
+                        for p in saved_paths
+                        if p.exists() and p.stat().st_size > STOCK_MAX_MB * 1024 * 1024
+                    ]
                     completed_count += 1
                     self.item_completed.emit(row_idx, [str(p) for p in saved_paths])
                     logger.info(f"Item completed ({row_idx}): {item.filename}")

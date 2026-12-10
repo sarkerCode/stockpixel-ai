@@ -108,7 +108,9 @@ class QueueTableWidget(QTableWidget):
             self.files_dropped.emit(file_paths)
             event.acceptProposedAction()
 
-    def update_row_status(self, row: int, status: str, error_message: str = ""):
+    def update_row_status(
+        self, row: int, status: str, error_message: str = "", warning: str = ""
+    ):
         """Updates the status text and color for a specific row."""
         if row < 0 or row >= self.rowCount():
             return
@@ -118,7 +120,9 @@ class QueueTableWidget(QTableWidget):
             status_item = QTableWidgetItem()
             self.setItem(row, self.COL_STATUS, status_item)
 
-        status_item.setText(status)
+        status_item.setText(f"{status} \u26a0" if warning else status)
+        if warning:
+            status_item.setToolTip(warning)
 
         if status.lower() == "completed":
             status_item.setForeground(QColor(COLOR_SUCCESS))

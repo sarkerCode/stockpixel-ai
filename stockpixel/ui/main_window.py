@@ -440,7 +440,11 @@ class MainWindow(QMainWindow):
         self.progress_section.update_status(stage_msg)
 
     def _on_item_completed(self, row_idx: int, output_paths: list):
-        self.queue_table.update_row_status(row_idx, "Completed")
+        warning = ""
+        if 0 <= row_idx < len(self.queue_manager):
+            item = self.queue_manager.items[row_idx]
+            warning = "\n".join(getattr(item, "output_warnings", []) or [])
+        self.queue_table.update_row_status(row_idx, "Completed", warning=warning)
 
     def _on_item_failed(self, row_idx: int, error_msg: str):
         self.queue_table.update_row_status(row_idx, "Failed", error_msg)
