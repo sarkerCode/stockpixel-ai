@@ -8,11 +8,12 @@ from PIL import Image
 from stockpixel.config import (
     DEFAULT_JPEG_QUALITY,
     DEFAULT_JPEG_SUBSAMPLING,
-    MICROSTOCK_MAX_JPEG_MB,
-    MICROSTOCK_MAX_PNG_MB,
+    MICROSTOCK_MIN_MEGAPIXELS,
     OUTPUT_PRESET_MAP,
     OUTPUT_PRESETS_5X,
     OUTPUT_SUFFIX_5X,
+    STOCK_JPEG_QUALITY_LADDER,
+    STOCK_MAX_MB,
 )
 from stockpixel.utils.logger import logger
 
@@ -219,23 +220,48 @@ class ImageExporter:
                 else:
                     save_img = image
 
-                jpg_kwargs = dict(
-                    format="JPEG",
-                    quality=jpeg_quality,
-                    subsampling=DEFAULT_JPEG_SUBSAMPLING,
-                    optimize=True,
+                # Stock presets: walk the quality ladder down until the file
+                # fits under 45 MB (re-encoding the in-memory image only).
+                qualities = (
+                    STOCK_JPEG_QUALITY_LADDER if adobe_standard else (jpeg_quality,)
                 )
-                if adobe_standard:
-                    jpg_kwargs["dpi"] = (300, 300)
-                save_img.save(out_path, **jpg_kwargs, **meta_kwargs)
-                if adobe_standard:
+                for quality in qualities:
+                    jpg_kwargs = dict(
+                        format="JPEG",
+                        quality=quality,
+                        subsampling=DEFAULT_JPEG_SUBSAMPLING,
+                        optimize=True,
+                    )
+                    if adobe_standard:
+                        jpg_kwargs["dpi"] = (300, 300)
+                    # Fresh path per attempt (retry overwrites); if libjpeg's
+                    # optimize pass suspends (noisy images), retry unoptimized.
+                    if out_path.exists():
+                        out_path.unlink()
+                    try:
+                        save_img.save(out_path, **jpg_kwargs, **meta_kwargs)
+                    except OSError:
+                        logger.warning("JPEG optimize failed; retrying without optimize.")
+                        if out_path.exists():
+                            out_path.unlink()
+                        jpg_kwargs["optimize"] = False
+                        save_img.save(out_path, **jpg_kwargs, **meta_kwargs)
+                    if not adobe_standard:
+                        break
                     cls._verify_saved(out_path, "JPEG", save_img.size)
-                    size_mb = out_path.stat().st_size / (1024 * 1024)
-                    if size_mb > MICROSTOCK_MAX_JPEG_MB:
-                        logger.warning(
-                            f"JPEG exceeds {MICROSTOCK_MAX_JPEG_MB:.0f} MB upload limit: "
-                            f"{out_path.name} ({size_mb:.1f} MB)"
-                        )
+                    size_bytes = out_path.stat().st_size
+                    if size_bytes <= STOCK_MAX_MB * 1024 * 1024:
+                        break
+                    logger.warning(
+                        f"JPEG {out_path.name} is {size_bytes / (1024 * 1024):.1f} MB "
+                        f"at q{quality} (limit {STOCK_MAX_MB:.0f} MB), retrying lower..."
+                    )
+                else:
+                    out_path.unlink(missing_ok=True)
+                    raise ValueError(
+                        f"JPEG exceeds {STOCK_MAX_MB:.0f} MB even at quality "
+                        f"{qualities[-1]}: {out_path.name}"
+                    )
                 saved_paths.append(out_path)
                 logger.info(f"Exported JPEG: {out_path.name}")
 
@@ -243,17 +269,50 @@ class ImageExporter:
                 out_path = cls.get_safe_output_path(
                     output_dir, base_stem, ".png", suffix=name_suffix
                 )
-                png_kwargs = dict(format="PNG", compress_level=6, optimize=True)
-                if adobe_standard:
-                    png_kwargs["dpi"] = (300, 300)
-                image.save(out_path, **png_kwargs, **meta_kwargs)
-                if adobe_standard:
-                    cls._verify_saved(out_path, "PNG", image.size)
-                    size_mb = out_path.stat().st_size / (1024 * 1024)
-                    if size_mb > MICROSTOCK_MAX_PNG_MB:
+
+                def _save_png(pil_img: Image.Image, level: int) -> int:
+                    png_kwargs = dict(format="PNG", compress_level=level, optimize=True)
+                    if adobe_standard:
+                        png_kwargs["dpi"] = (300, 300)
+                    pil_img.save(out_path, **png_kwargs, **meta_kwargs)
+                    if adobe_standard:
+                        cls._verify_saved(out_path, "PNG", pil_img.size)
+                    return out_path.stat().st_size
+
+                current = image
+                size_bytes = _save_png(current, 6)
+                if adobe_standard and size_bytes > STOCK_MAX_MB * 1024 * 1024:
+                    logger.warning(
+                        f"PNG {out_path.name} is {size_bytes / (1024 * 1024):.1f} MB "
+                        f"(limit {STOCK_MAX_MB:.0f} MB), retrying level 9..."
+                    )
+                    size_bytes = _save_png(current, 9)
+
+                    attempts = 0
+                    while (
+                        size_bytes > STOCK_MAX_MB * 1024 * 1024
+                        and attempts < 2
+                        and (current.width * current.height / 1_000_000.0) * 0.81
+                        >= MICROSTOCK_MIN_MEGAPIXELS
+                    ):
+                        attempts += 1
+                        current = current.resize(
+                            (int(current.width * 0.9), int(current.height * 0.9)),
+                            Image.Resampling.LANCZOS,
+                        )
+                        size_bytes = _save_png(current, 6)
                         logger.warning(
-                            f"PNG exceeds {MICROSTOCK_MAX_PNG_MB:.0f} MB upload limit: "
-                            f"{out_path.name} ({size_mb:.1f} MB)"
+                            f"PNG retry {attempts}: {current.size} is "
+                            f"{size_bytes / (1024 * 1024):.1f} MB"
+                        )
+
+                    if size_bytes > STOCK_MAX_MB * 1024 * 1024:
+                        # Kept deliberately: still valid for Dreamstime (1 GB
+                        # limit), just not submittable to Adobe Stock.
+                        logger.warning(
+                            f"PNG {out_path.name} still exceeds {STOCK_MAX_MB:.0f} MB "
+                            f"({size_bytes / (1024 * 1024):.1f} MB) — file kept for "
+                            f"Dreamstime, too large for Adobe Stock."
                         )
                 saved_paths.append(out_path)
                 logger.info(f"Exported PNG: {out_path.name}")

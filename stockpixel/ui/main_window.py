@@ -323,11 +323,27 @@ class MainWindow(QMainWindow):
             )
             hard = [i for i in issues if i.kind == "hard"]
             warnings = [i for i in issues if i.kind == "warning"]
+            infos = [i for i in issues if i.kind == "info"]
+
+            if infos and not hard and not warnings:
+                details = "\n".join(
+                    f"• {issue.item.filename}: {issue.reason}" for issue in infos
+                )
+                QMessageBox.information(
+                    self,
+                    "Output Size Adjusted",
+                    f"Large inputs are capped to the stock limits:\n\n{details}",
+                )
 
             if hard:
                 details = "\n".join(
                     f"• {issue.item.filename}: {issue.reason}" for issue in hard
                 )
+                if infos:
+                    info_details = "\n".join(
+                        f"• {issue.item.filename}: {issue.reason}" for issue in infos
+                    )
+                    details += f"\n\nOutput size adjusted:\n{info_details}"
                 QMessageBox.warning(
                     self,
                     "Files Will Be Skipped",
@@ -338,6 +354,11 @@ class MainWindow(QMainWindow):
                 details = "\n".join(
                     f"• {issue.item.filename}: {issue.reason}" for issue in warnings
                 )
+                if infos:
+                    info_details = "\n".join(
+                        f"• {issue.item.filename}: {issue.reason}" for issue in infos
+                    )
+                    details += f"\n\nOutput size adjusted:\n{info_details}"
                 reply = QMessageBox.question(
                     self,
                     "Below Minimum Resolution",
@@ -376,7 +397,7 @@ class MainWindow(QMainWindow):
             preset_label = (
                 "JPG_Adobe" if "JPG" in str(preset).upper() else "PNG_Adobe"
             )
-            self.progress_section.update_status(f"Starting {preset_label} 5x batch...")
+            self.progress_section.update_status(f"Starting {preset_label} batch...")
         else:
             self.progress_section.update_status("Starting AI upscaling...")
 

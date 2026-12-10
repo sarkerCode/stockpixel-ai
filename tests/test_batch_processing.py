@@ -349,20 +349,54 @@ def test_preflight_gate(tmp_path: Path):
 
     ok = _make_item(tmp_path, "ok.png", (1000, 1000), "PNG")  # 5x -> 25 MP
     small = _make_item(tmp_path, "small.png", (300, 300), "PNG")  # 5x -> 2.25 MP
-    huge = _make_item(tmp_path, "huge.png", (3000, 3000), "PNG")  # 5x -> 225 MP
+    huge = _make_item(tmp_path, "huge.png", (3000, 3000), "PNG")  # 2x -> 36 MP (capped)
     wrong_kind = _make_item(tmp_path, "photo.jpg", (1000, 1000), "JPEG")
 
     items = [(0, ok), (1, small), (2, huge), (3, wrong_kind)]
 
     eligible, issues = evaluate_preflight(items, 5, OUTPUT_PRESET_PNG_TO_PNG_5X)
-    assert [i.filename for _, i in eligible] == ["ok.png"]
+    assert [i.filename for _, i in eligible] == ["ok.png", "huge.png"]
     kinds = {issue.item.filename: issue.kind for issue in issues}
-    assert kinds == {"small.png": "warning", "huge.png": "hard", "photo.jpg": "hard"}
+    assert kinds == {
+        "small.png": "warning",
+        "huge.png": "info",
+        "photo.jpg": "hard",
+    }
+    huge_issue = next(i for i in issues if i.item.filename == "huge.png")
+    assert huge_issue.neural_factor == 2
+    # Desired scale min(5, sqrt(70/9), 10000/3000) = 2.79 -> target ~8366px.
+    assert 8000 < huge_issue.output_width <= 8400
+    assert huge_issue.megapixels <= 70.0
 
     eligible2, _ = evaluate_preflight(
         items, 5, OUTPUT_PRESET_PNG_TO_PNG_5X, allow_below_min_mp=True
     )
-    assert [i.filename for _, i in eligible2] == ["ok.png", "small.png"]
+    assert [i.filename for _, i in eligible2] == ["ok.png", "small.png", "huge.png"]
+
+
+def test_plan_stock_output_factor_choice():
+    """plan_stock_output picks 5/4/2 within 70 MP and 10000px edge."""
+    from stockpixel.core.preflight import plan_stock_output
+
+    p = plan_stock_output(1376, 768)  # Flow 16:9 image
+    assert (p.neural_factor, p.target_width, p.target_height) == (5, 6880, 3840)
+    assert not p.needs_resize
+
+    p = plan_stock_output(2752, 1536)  # desired 3.63 (edge cap) -> 4x neural + resize
+    assert p.neural_factor == 4
+    assert p.needs_resize and not p.preshrink_input
+    assert 9900 <= p.target_width <= 10000
+    assert p.megapixels <= 70.0
+
+    p = plan_stock_output(2200, 1238)  # desired 4.55 -> 5x neural + resize to edge
+    assert p.neural_factor == 5
+    assert p.needs_resize
+    assert p.target_width <= 10000 and p.megapixels <= 70.0
+
+    p = plan_stock_output(6000, 4000)  # desired 1.67 < 2 -> preshrink + 2x neural
+    assert p.neural_factor == 2
+    assert p.needs_resize and p.preshrink_input
+    assert p.target_width <= 10000 and p.megapixels <= 70.0
 
 
 def test_exporter_adobe_standard_metadata(temp_output_dir: Path):
@@ -401,3 +435,100 @@ def test_exporter_adobe_standard_metadata(temp_output_dir: Path):
         # PNG stores DPI as pixels-per-metre, so it round-trips as ~300.
         assert tuple(round(v) for v in saved.info.get("dpi")) == (300, 300)
         assert saved.info.get("icc_profile")
+
+
+def test_exporter_jpg_quality_ladder_fits_limit(temp_output_dir: Path, monkeypatch):
+    """Oversized preset JPG is re-encoded down the quality ladder to fit."""
+    import io as _io
+
+    import stockpixel.core.exporter as exporter_mod
+    from stockpixel.config import OUTPUT_PRESET_JPG_TO_JPG_5X
+
+    rng = np.random.default_rng(5)
+    noise = Image.fromarray(
+        rng.integers(0, 256, size=(600, 600, 3), dtype=np.uint8), mode="RGB"
+    )
+    buf = _io.BytesIO()
+    noise.save(buf, format="JPEG", quality=95, subsampling=0, optimize=False)
+    q95_mb = len(buf.getvalue()) / (1024 * 1024)
+
+    monkeypatch.setattr(exporter_mod, "STOCK_MAX_MB", q95_mb * 0.85)
+    paths = ImageExporter.export_image(
+        image=noise,
+        original_path=Path("noise.jpg"),
+        output_dir=temp_output_dir,
+        output_format=OUTPUT_PRESET_JPG_TO_JPG_5X,
+        metadata={"format": "JPEG"},
+    )
+    assert paths[0].exists()
+    assert paths[0].stat().st_size <= q95_mb * 0.85 * 1024 * 1024
+
+
+def test_exporter_jpg_over_limit_at_floor_fails(temp_output_dir: Path, monkeypatch):
+    """JPG still > limit at q85 -> ValueError and no file left behind."""
+    import stockpixel.core.exporter as exporter_mod
+    from stockpixel.config import OUTPUT_PRESET_JPG_TO_JPG_5X
+
+    monkeypatch.setattr(exporter_mod, "STOCK_MAX_MB", 0.001)  # ~1 KB, impossible
+    with pytest.raises(ValueError, match="exceeds"):
+        ImageExporter.export_image(
+            image=Image.new("RGB", (200, 200), (120, 80, 200)),
+            original_path=Path("art.jpg"),
+            output_dir=temp_output_dir,
+            output_format=OUTPUT_PRESET_JPG_TO_JPG_5X,
+            metadata={"format": "JPEG"},
+        )
+    assert not list(temp_output_dir.glob("*.jpg"))
+
+
+def test_exporter_png_over_limit_kept_with_warning(temp_output_dir: Path, monkeypatch):
+    """Oversized preset PNG is kept (Dreamstime-valid) instead of failing."""
+    import stockpixel.core.exporter as exporter_mod
+    from stockpixel.config import OUTPUT_PRESET_PNG_TO_PNG_5X
+
+    monkeypatch.setattr(exporter_mod, "STOCK_MAX_MB", 0.0001)  # impossibly small
+    paths = ImageExporter.export_image(
+        image=Image.new("RGBA", (64, 64), (10, 20, 30, 128)),
+        original_path=Path("art.png"),
+        output_dir=temp_output_dir,
+        output_format=OUTPUT_PRESET_PNG_TO_PNG_5X,
+        metadata={"format": "PNG"},
+    )
+    assert paths[0].exists()
+    assert paths[0].suffix == ".png"
+
+
+def test_batch_worker_png_adobe_preset(qtbot, tmp_path: Path, temp_output_dir: Path):
+    """Worker runs the PNG_Adobe preset end-to-end with _upscaled_5x naming."""
+    from stockpixel.config import OUTPUT_PRESET_PNG_TO_PNG_5X, PRESET_PNG_PASS_MODELS
+
+    src = tmp_path / "tiny.png"
+    Image.new("RGBA", (64, 64), (255, 255, 255, 255)).save(src)
+
+    qm = QueueManager()
+    assert qm.add_file(src)[0]
+    pending = qm.get_pending_items()
+
+    worker = BatchWorker(
+        items=pending,
+        scale_factor=5,
+        output_format=OUTPUT_PRESET_PNG_TO_PNG_5X,
+        output_dir=temp_output_dir,
+        pass_models=PRESET_PNG_PASS_MODELS,
+        allow_below_min_mp=True,  # 64px at 5x is below 4 MP; user-confirmed path
+        tile_size=64,
+        tile_overlap=8,
+    )
+    finished = []
+    worker.batch_finished.connect(lambda t, c, f: finished.append((t, c, f)))
+
+    with qtbot.waitSignal(worker.batch_finished, timeout=60000):
+        worker.start()
+
+    assert finished == [(1, 1, 0)]
+    item = pending[0][1]
+    assert item.status == "Completed"
+    assert item.output_paths[0].name == "tiny_upscaled_5x.png"
+    with Image.open(item.output_paths[0]) as saved:
+        assert saved.size == (320, 320)
+        assert saved.format == "PNG"

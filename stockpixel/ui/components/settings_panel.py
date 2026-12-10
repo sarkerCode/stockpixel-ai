@@ -223,14 +223,14 @@ class SettingsPanel(QFrame):
         """Updates the helper line under the Stock Export dropdown."""
         if self._preset == OUTPUT_PRESET_JPG_TO_JPG_5X:
             self.lbl_preset_info.setText(
-                "JPG_Adobe locked: 5x · JPG · q95 sRGB · hybrid denoise · "
-                "Adobe Stock + Dreamstime-ready"
+                "JPG_Adobe locked: up to 5x · JPG · max 70 MP · q95 sRGB · "
+                "hybrid denoise · Adobe Stock + Dreamstime-ready"
             )
             self.lbl_preset_info.setStyleSheet("color: #0284C7;")
         elif self._preset == OUTPUT_PRESET_PNG_TO_PNG_5X:
             self.lbl_preset_info.setText(
-                "PNG_Adobe locked: 5x · PNG lossless · alpha preserved · "
-                "Adobe Stock + Dreamstime-ready"
+                "PNG_Adobe locked: up to 5x · PNG lossless · alpha preserved · "
+                "max 70 MP · Adobe Stock + Dreamstime-ready"
             )
             self.lbl_preset_info.setStyleSheet("color: #0284C7;")
         else:

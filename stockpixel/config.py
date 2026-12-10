@@ -131,6 +131,17 @@ PRESET_PNG_PASS_MODELS = ("scale2x", "scale2x")
 # Resampler for the final 1.25x of 5x ("lanczos" or "bicubic"); A/B-measured.
 FINAL_RESAMPLER_5X = "lanczos"
 
+# Common stock-preset ceiling so one output file can be submitted to Adobe
+# Stock, Dreamstime, Shutterstock and Freepik: at most 70 MP (Dreamstime is
+# the strictest MP cap), at most 10,000px per side (Freepik), under 45 MB
+# (Adobe Stock). The 4 MP floor is MICROSTOCK_MIN_MEGAPIXELS above.
+STOCK_MAX_MP = 70.0
+STOCK_MAX_EDGE = 10_000
+STOCK_MAX_MB = 45.0
+# JPEG quality ladder tried (from the in-memory image) until a stock-preset
+# export fits under STOCK_MAX_MB.
+STOCK_JPEG_QUALITY_LADDER = (95, 92, 90, 85)
+
 # Color System (Modern Slate / Sky Blue Palette)
 COLOR_PRIMARY = "#0EA5E9"        # Sky Blue Primary
 COLOR_PRIMARY_HOVER = "#0284C7"  # Darker Sky Blue

@@ -22,7 +22,7 @@ from stockpixel.config import (
     UPSCALED_FOLDER_NAME,
 )
 from stockpixel.core.exporter import ImageExporter
-from stockpixel.core.preflight import evaluate_preflight
+from stockpixel.core.preflight import evaluate_preflight, plan_stock_output
 from stockpixel.core.queue_manager import ImageItem
 from stockpixel.engine.image_utils import load_image
 from stockpixel.engine.post_process import apply_mode_post_processing
@@ -203,13 +203,53 @@ class BatchWorker(QThread):
                             stage = f"Tile {curr_tile}/{total_tiles}"
                         self.tile_progress.emit(curr_tile, total_tiles, stage)
 
-                    # 3. AI Upscaling inference
+                    # 3. AI Upscaling inference. Stock presets adapt the
+                    # neural factor (5/4/2) so output fits <=70 MP / 10000px;
+                    # huge inputs are pre-shrunk so intermediates stay bounded.
+                    fmt_upper = str(self.output_format).upper().strip()
+                    stock_plan = (
+                        plan_stock_output(img.width, img.height)
+                        if fmt_upper
+                        in (OUTPUT_PRESET_JPG_TO_JPG_5X, OUTPUT_PRESET_PNG_TO_PNG_5X)
+                        else None
+                    )
+                    effective_scale = self.scale_factor
+                    upscale_input = img
+                    if stock_plan is not None:
+                        effective_scale = stock_plan.neural_factor
+                        if stock_plan.preshrink_input:
+                            pre_w = max(
+                                1, round(stock_plan.target_width / stock_plan.neural_factor)
+                            )
+                            pre_h = max(
+                                1, round(stock_plan.target_height / stock_plan.neural_factor)
+                            )
+                            if (pre_w, pre_h) != img.size:
+                                upscale_input = img.resize(
+                                    (pre_w, pre_h), Image.Resampling.LANCZOS
+                                )
+                        logger.info(
+                            f"Stock plan for {item.filename}: neural "
+                            f"{effective_scale}x -> target "
+                            f"{stock_plan.target_width}x{stock_plan.target_height} "
+                            f"({stock_plan.megapixels:.1f} MP)"
+                        )
+
                     upscaled = upscaler.upscale(
-                        image=img,
-                        scale_factor=self.scale_factor,
+                        image=upscale_input,
+                        scale_factor=effective_scale,
                         progress_callback=on_tile_progress,
                         is_cancelled=self.is_cancelled,
                     )
+
+                    if stock_plan is not None and upscaled.size != (
+                        stock_plan.target_width,
+                        stock_plan.target_height,
+                    ):
+                        upscaled = upscaled.resize(
+                            (stock_plan.target_width, stock_plan.target_height),
+                            Image.Resampling.LANCZOS,
+                        )
 
                     # Check for cancellation before post-processing / exporting
                     if self.is_cancelled():

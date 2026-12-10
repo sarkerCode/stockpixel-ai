@@ -604,3 +604,29 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
   ("Starting JPG_Adobe 5x batch...") so the running mode is unambiguous.
 - [x] UI tests updated for the new item labels and info text. Full suite:
   **92 tests passing**. EXE rebuilt via `build.py` + `--test` smoke.
+
+---
+
+## 23. Stock Preset Ceiling: <=70 MP, <=10000px, <45 MB
+
+Supersedes the fixed-5x size behavior in Section 21 for the Adobe presets
+(`JPG_Adobe` / `PNG_Adobe`), so one output file can be submitted to Adobe
+Stock, Dreamstime, Shutterstock and Freepik (JPG) as far as size limits go:
+
+- [x] **Adaptive factor** (`core/preflight.py:plan_stock_output`): desired
+  scale = min(5, scale for 70 MP, scale for 10000px edge); the nearest
+  discrete neural factor (5/4/2) runs and a Lanczos resize lands exactly on
+  target (e.g. 2752x1536 -> 4x neural resized to 10000px wide; 1376x768
+  Flow images stay exact 5x). Very large inputs (desired scale <2) are
+  pre-shrunk before a 2x pass to bound memory. Preflight dialog now reports
+  the adjustment as an info notice instead of hard-skipping oversize files.
+- [x] **<45 MB enforcement at export** (`core/exporter.py`): JPG presets
+  walk quality 95 -> 92 -> 90 -> 85 (re-encoding the in-memory image) until
+  under `STOCK_MAX_MB`; still over at q85 fails the item and deletes the
+  file. PNG presets try compress level 9, then up to two 0.9x downscale
+  retries (staying >=4 MP); if still over 45 MB the file is **kept with a
+  warning** (valid for Dreamstime's 1 GB limit, too large for Adobe Stock)
+  per user decision. JPEG save retries without `optimize` if libjpeg
+  suspends on noisy images.
+- [x] Manual (fast) mode is unchanged. Full suite: **97 tests passing**.
+  EXE rebuilt via `build.py` + `--test` smoke.

@@ -198,7 +198,8 @@ class MicrostockQualityChecker:
                                     f"{MICROSTOCK_MAX_PNG_MB:.0f} MB PNG limit."
                                 ),
                                 suggestion=(
-                                    "Submit this artwork as JPG, or reduce dimensions "
+                                    "Submit this artwork as JPG, keep the PNG for "
+                                    "Dreamstime (1 GB limit), or reduce dimensions "
                                     "before exporting PNG."
                                 ),
                             )
