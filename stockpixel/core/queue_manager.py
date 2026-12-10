@@ -90,6 +90,13 @@ class QueueManager:
             with Image.open(resolved_path) as img:
                 width, height = img.size
                 img_format = img.format or ext.replace(".", "").upper()
+                # O(1) EXIF orientation swap so displayed dims match load_image().
+                try:
+                    orientation = img.getexif().get(274, 1) or 1
+                except Exception:
+                    orientation = 1
+                if orientation in (5, 6, 7, 8):
+                    width, height = height, width
 
                 if width <= 0 or height <= 0:
                     return False, None, "Invalid image dimensions (<= 0)."

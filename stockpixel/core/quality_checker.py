@@ -1,5 +1,6 @@
 """Microstock Technical Quality Checker for Adobe Stock, Shutterstock, and Freepik compliance."""
 
+import io
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -10,6 +11,7 @@ from stockpixel.config import (
     MICROSTOCK_MAX_DIMENSION,
     MICROSTOCK_MAX_JPEG_MB,
     MICROSTOCK_MAX_MEGAPIXELS,
+    MICROSTOCK_MAX_PNG_MB,
     MICROSTOCK_MIN_JPEG_KB,
     MICROSTOCK_MIN_MEGAPIXELS,
     MICROSTOCK_RECOMMENDED_MP,
@@ -186,18 +188,44 @@ class MicrostockQualityChecker:
                         )
                 else:
                     # PNG format
-                    checks.append(
-                        QualityCheckItem(
-                            name="File Size",
-                            status="PASS",
-                            message=f"{size_mb:.2f} MB lossless file size.",
+                    if size_mb > MICROSTOCK_MAX_PNG_MB:
+                        checks.append(
+                            QualityCheckItem(
+                                name="File Size",
+                                status="FAIL",
+                                message=(
+                                    f"{size_mb:.2f} MB exceeds maximum "
+                                    f"{MICROSTOCK_MAX_PNG_MB:.0f} MB PNG limit."
+                                ),
+                                suggestion=(
+                                    "Submit this artwork as JPG, or reduce dimensions "
+                                    "before exporting PNG."
+                                ),
+                            )
                         )
-                    )
+                    else:
+                        checks.append(
+                            QualityCheckItem(
+                                name="File Size",
+                                status="PASS",
+                                message=f"{size_mb:.2f} MB lossless file size.",
+                            )
+                        )
 
             # 4. Color Profile (sRGB)
             if icc_profile:
-                # Check for sRGB in raw profile byte signature
+                # Check for sRGB in raw profile byte signature. Pillow's
+                # built-in sRGB profile has neither marker, so also check the
+                # profile description via ImageCms.
                 is_srgb = b"sRGB" in icc_profile or b"IEC61966" in icc_profile
+                if not is_srgb:
+                    try:
+                        from PIL import ImageCms
+
+                        built = ImageCms.ImageCmsProfile(io.BytesIO(icc_profile))
+                        is_srgb = "srgb" in ImageCms.getProfileDescription(built).lower()
+                    except Exception:
+                        is_srgb = False
                 if is_srgb:
                     checks.append(
                         QualityCheckItem(
@@ -252,6 +280,34 @@ class MicrostockQualityChecker:
                     )
                 )
 
+            # 5b. PNG Transparency (Adobe Stock accepts PNG mainly for
+            # transparent isolated assets; opaque artwork belongs in JPG)
+            if img_format == "PNG":
+                if cls._png_has_transparency(image):
+                    checks.append(
+                        QualityCheckItem(
+                            name="PNG Transparency",
+                            status="PASS",
+                            message="Transparent pixels detected (isolated asset).",
+                        )
+                    )
+                else:
+                    checks.append(
+                        QualityCheckItem(
+                            name="PNG Transparency",
+                            status="WARNING",
+                            message=(
+                                "Opaque PNG detected — no transparent pixels. "
+                                "Adobe Stock expects PNG for transparent isolated "
+                                "assets and JPG for opaque artwork."
+                            ),
+                            suggestion=(
+                                "Submit this asset as JPG on Adobe Stock, or keep "
+                                "the PNG for markets that accept opaque PNG."
+                            ),
+                        )
+                    )
+
             # 6. Aspect Ratio
             ratio = max(width, height) / max(1, min(width, height))
             if ratio > 5.0:
@@ -301,6 +357,21 @@ class MicrostockQualityChecker:
         finally:
             if opened_here and image is not None:
                 image.close()
+
+    @staticmethod
+    def _png_has_transparency(image: Image.Image) -> bool:
+        """Samples a downscaled copy to check for any non-opaque alpha."""
+        try:
+            sample = image
+            if max(image.width, image.height) > 400:
+                sample = image.resize((400, max(1, image.height * 400 // max(1, image.width))))
+            if sample.mode in ("RGBA", "LA", "PA"):
+                return sample.split()[-1].getextrema()[0] < 255
+            if sample.mode == "P" and "transparency" in sample.info:
+                return sample.convert("RGBA").split()[-1].getextrema()[0] < 255
+            return False
+        except Exception:
+            return False
 
     @classmethod
     def _check_background_cleanliness(cls, image: Image.Image) -> QualityCheckItem:

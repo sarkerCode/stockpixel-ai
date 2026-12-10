@@ -34,31 +34,68 @@ class Waifu2xUpscaler:
         tile_size: int = DEFAULT_TILE_SIZE,
         tile_overlap: int = DEFAULT_TILE_PAD,
         num_threads: int = NUM_THREADS,
+        pass_model_name: Optional[str] = None,
+        final_resampler=None,
+        band_rows: int = 256,
+        band_halo: int = 32,
+        band_threshold_pixels: int = 4_000_000,
     ):
         """Initializes the Waifu2x Upscaler.
 
         Args:
-            model_name: Name of model ('scale2x' or 'noise1_scale2x').
+            model_name: Name of model ('scale2x' or 'noise1_scale2x') for pass 1.
             tile_size: Dimension of square tiles for CPU processing.
             tile_overlap: Overlap margin for seamless tile stitching.
             num_threads: Number of CPU threads to use for inference.
+            pass_model_name: Optional different model for pass 2 (4x/5x). When
+                different from ``model_name`` a second ONNX session is loaded
+                once for the whole batch (never reloaded per image).
+            final_resampler: Resampling filter for the last 1.25x of 5x
+                (PIL Resampling enum or "lanczos"/"bicubic"); default Lanczos.
         """
         self.model_name = model_name
+        self.pass_model_name = pass_model_name or model_name
         self.tile_size = max(64, tile_size)
         self.tile_overlap = max(8, tile_overlap)
         self.num_threads = num_threads
+        # Row-banding for large final passes (bounds float accumulator memory).
+        self.band_rows = max(32, band_rows)
+        self.band_halo = max(8, band_halo)
+        self.band_threshold_pixels = max(0, band_threshold_pixels)
 
+        if isinstance(final_resampler, str):
+            key = final_resampler.strip().lower()
+            self.final_resampler = {
+                "bicubic": Image.Resampling.BICUBIC,
+                "lanczos": Image.Resampling.LANCZOS,
+            }.get(key, Image.Resampling.LANCZOS)
+        elif final_resampler is not None:
+            self.final_resampler = final_resampler
+        else:
+            self.final_resampler = Image.Resampling.LANCZOS
+
+        self.engine = OnnxEngine(
+            self._resolve_model_file(self.model_name), num_threads=self.num_threads
+        )
+        if self.pass_model_name != self.model_name:
+            self.engine_pass2 = OnnxEngine(
+                self._resolve_model_file(self.pass_model_name),
+                num_threads=self.num_threads,
+            )
+        else:
+            self.engine_pass2 = self.engine
+        self._blend_window_cache: dict = {}
+
+    @staticmethod
+    def _resolve_model_file(model_name: str) -> Path:
+        """Returns the ONNX file for a model name, falling back to scale2x."""
         model_file = MODELS_DIR / f"{model_name}.onnx"
         if not model_file.is_file():
-            # Fallback to scale2x if specified model not present
             fallback = MODELS_DIR / "scale2x.onnx"
             if fallback.is_file():
-                model_file = fallback
-            else:
-                raise FileNotFoundError(f"Model file not found: {model_file}")
-
-        self.engine = OnnxEngine(model_file, num_threads=self.num_threads)
-        self._blend_window_cache: dict = {}
+                return fallback
+            raise FileNotFoundError(f"Model file not found: {model_file}")
+        return model_file
 
     def _get_blend_window(self, h: int, w: int, overlap: int) -> np.ndarray:
         """Generates a 2D linear blending window to feather tile boundaries."""
@@ -85,7 +122,9 @@ class Waifu2xUpscaler:
         self._blend_window_cache[key] = window_2d
         return window_2d
 
-    def _upscale_tile(self, tile_tensor: np.ndarray) -> np.ndarray:
+    def _upscale_tile(
+        self, tile_tensor: np.ndarray, engine: Optional[OnnxEngine] = None
+    ) -> np.ndarray:
         """Pads and executes 2x super-resolution on an individual (1, 3, H, W) tile."""
         pad = self.MODEL_INTERNAL_PAD
         # Apply reflection padding on spatial dimensions
@@ -94,7 +133,7 @@ class Waifu2xUpscaler:
             ((0, 0), (0, 0), (pad, pad), (pad, pad)),
             mode="reflect",
         )
-        output = self.engine.run(padded)
+        output = (engine or self.engine).run(padded)
         return output
 
     def _upscale_2x_pass(
@@ -102,6 +141,7 @@ class Waifu2xUpscaler:
         input_tensor: np.ndarray,
         progress_callback: Optional[Callable[[int, int], None]] = None,
         is_cancelled: Optional[Callable[[], bool]] = None,
+        engine: Optional[OnnxEngine] = None,
     ) -> np.ndarray:
         """Executes a single 2x upscaling pass over the input tensor (with tiling if needed)."""
         _, _, in_h, in_w = input_tensor.shape
@@ -113,7 +153,7 @@ class Waifu2xUpscaler:
                 raise InterruptedError("Upscaling cancelled by user.")
             if progress_callback:
                 progress_callback(1, 1)
-            return self._upscale_tile(input_tensor)
+            return self._upscale_tile(input_tensor, engine=engine)
 
         # Tile-based processing with overlap blending
         overlap = self.tile_overlap
@@ -149,7 +189,7 @@ class Waifu2xUpscaler:
                 elif tile_max <= 0.02:  # near-black background
                     tile_out = np.zeros((1, 3, h * 2, w * 2), dtype=np.float32)
                 else:
-                    tile_out = self._upscale_tile(tile)
+                    tile_out = self._upscale_tile(tile, engine=engine)
 
                 # Output region
                 out_y = y * 2
@@ -175,6 +215,56 @@ class Waifu2xUpscaler:
         # Normalize by accumulated weights
         output_accumulator /= np.maximum(weight_mask, 1e-6)
         return output_accumulator
+
+    def _upscale_2x_pass_banded(
+        self,
+        input_tensor: np.ndarray,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
+        is_cancelled: Optional[Callable[[], bool]] = None,
+        engine: Optional[OnnxEngine] = None,
+    ) -> Image.Image:
+        """Runs a 2x pass in horizontal row bands into a uint8 canvas.
+
+        Each band is upscaled with a halo of extra input rows on both sides;
+        only the center rows are written out, so band seams sit well outside
+        the model's border-effect zone. This bounds peak memory on very large
+        outputs (the float accumulator only exists per band).
+        """
+        _, _, in_h, in_w = input_tensor.shape
+        out_h, out_w = in_h * 2, in_w * 2
+        canvas = np.zeros((out_h, out_w, 3), dtype=np.uint8)
+
+        for y0 in range(0, in_h, self.band_rows):
+            if is_cancelled and is_cancelled():
+                raise InterruptedError("Upscaling cancelled by user.")
+            y1 = min(y0 + self.band_rows, in_h)
+            slice_start = max(0, y0 - self.band_halo)
+            slice_end = min(in_h, y1 + self.band_halo)
+
+            band_tensor = self._upscale_2x_pass(
+                input_tensor[:, :, slice_start:slice_end, :],
+                progress_callback=None,
+                is_cancelled=is_cancelled,
+                engine=engine,
+            )
+
+            crop_start = (y0 - slice_start) * 2
+            crop_end = crop_start + (y1 - y0) * 2
+            band_pil = nchw_tensor_to_pil(
+                band_tensor[:, :, crop_start:crop_end, :], alpha_image=None
+            )
+            del band_tensor
+            gc.collect()
+
+            canvas[y0 * 2 : y1 * 2] = np.asarray(band_pil)
+            del band_pil
+
+            if progress_callback:
+                progress_callback(y1, in_h)
+
+        result = Image.fromarray(canvas, mode="RGB")
+        del canvas
+        return result
 
     def upscale(
         self,
@@ -219,6 +309,7 @@ class Waifu2xUpscaler:
             )
 
             # Pass 2 (4x and 5x both need two genuine neural passes)
+            result_pil = None
             if scale_factor in (4, 5):
                 # Explicit garbage collection before pass 2
                 del tensor
@@ -228,18 +319,36 @@ class Waifu2xUpscaler:
                     if progress_callback:
                         progress_callback(curr, total, 2, total_passes)
 
-                final_tensor = self._upscale_2x_pass(
-                    tensor_pass1, progress_callback=pass2_progress, is_cancelled=is_cancelled
-                )
-                del tensor_pass1
+                pass2_pixels = tensor_pass1.shape[2] * tensor_pass1.shape[3]
+                if pass2_pixels > self.band_threshold_pixels:
+                    # Large final pass: banded stitching bounds peak memory.
+                    logger.info(
+                        f"Banded pass 2 for {pass2_pixels / 1e6:.1f} MP intermediate"
+                    )
+                    result_pil = self._upscale_2x_pass_banded(
+                        tensor_pass1,
+                        progress_callback=pass2_progress,
+                        is_cancelled=is_cancelled,
+                        engine=self.engine_pass2,
+                    )
+                    del tensor_pass1
+                else:
+                    final_tensor = self._upscale_2x_pass(
+                        tensor_pass1,
+                        progress_callback=pass2_progress,
+                        is_cancelled=is_cancelled,
+                        engine=self.engine_pass2,
+                    )
+                    del tensor_pass1
             else:
                 final_tensor = tensor_pass1
 
-            # Convert back to PIL with preserved alpha
-            result_pil = nchw_tensor_to_pil(final_tensor, alpha_image=alpha_image)
-
-            # Clean up memory
-            del final_tensor
+            if result_pil is None:
+                # Convert back to PIL without alpha; the alpha channel is resized
+                # exactly once (below) straight to the final size, instead of
+                # being resized to 4x here and again to 5x by the final resample.
+                result_pil = nchw_tensor_to_pil(final_tensor, alpha_image=None)
+                del final_tensor
             gc.collect()
 
             if scale_factor == 5:
@@ -249,9 +358,21 @@ class Waifu2xUpscaler:
                     raise InterruptedError("Upscaling cancelled by user.")
                 target_size = (image.width * scale_factor, image.height * scale_factor)
                 logger.info(
-                    f"Final 1.25x Lanczos resample: {result_pil.size} -> {target_size}"
+                    f"Final 1.25x resample ({self.final_resampler}): "
+                    f"{result_pil.size} -> {target_size}"
                 )
-                result_pil = result_pil.resize(target_size, Image.Resampling.LANCZOS)
+                result_pil = result_pil.resize(target_size, self.final_resampler)
+
+            if alpha_image is not None:
+                resized_alpha = alpha_image.resize(
+                    result_pil.size, resample=Image.Resampling.LANCZOS
+                )
+                if result_pil.mode == "RGB":
+                    r, g, b = result_pil.split()
+                    result_pil = Image.merge("RGBA", (r, g, b, resized_alpha))
+                elif result_pil.mode == "RGBA":
+                    r, g, b, _ = result_pil.split()
+                    result_pil = Image.merge("RGBA", (r, g, b, resized_alpha))
 
             return result_pil
 
@@ -260,5 +381,8 @@ class Waifu2xUpscaler:
 
     def close(self):
         """Releases underlying ONNX inference resources."""
-        if hasattr(self, "engine") and self.engine:
-            self.engine.close()
+        closed = set()
+        for engine in (getattr(self, "engine", None), getattr(self, "engine_pass2", None)):
+            if engine is not None and id(engine) not in closed:
+                engine.close()
+                closed.add(id(engine))

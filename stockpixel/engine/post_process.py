@@ -51,11 +51,49 @@ def detect_background_polarity(arr: np.ndarray) -> bool:
     return float(np.mean(mean_vals)) >= 128.0
 
 
+# Large 5x outputs are processed in horizontal row bands: every optimization
+# below is pointwise (per-pixel thresholds), so banding changes only memory
+# use, never the result. Background polarity is computed once, globally.
+_CHUNK_PIXEL_THRESHOLD = 8_000_000
+_ROW_CHUNK = 512
+
+
+def _should_chunk(image: Image.Image) -> bool:
+    return image.width * image.height > _CHUNK_PIXEL_THRESHOLD
+
+
+def _apply_by_bands(image: Image.Image, fn) -> Image.Image:
+    """Applies a pointwise PIL->PIL function to horizontal bands and stitches."""
+    out = None
+    for y in range(0, image.height, _ROW_CHUNK):
+        band = image.crop((0, y, image.width, min(y + _ROW_CHUNK, image.height)))
+        result = fn(band)
+        if out is None:
+            out = Image.new(result.mode, image.size)
+        out.paste(result, (0, y))
+    return out
+
+
+def _detect_light_bg_from_image(image: Image.Image) -> bool:
+    """Background polarity from corner crops only (no full-image array)."""
+    w, h = image.size
+    p = max(1, min(10, min(h, w) // 10))
+    boxes = [(0, 0, p, p), (w - p, 0, w, p), (0, h - p, p, h), (w - p, h - p, w, h)]
+    means = []
+    for box in boxes:
+        arr = np.asarray(image.crop(box), dtype=np.float32)
+        means.append(float(np.mean(arr[:, :, :3])) if arr.ndim == 3 else float(np.mean(arr)))
+    return float(np.mean(means)) >= 128.0
+
+
 def optimize_silhouette(
     image: Image.Image,
     clean_background: bool = True,
     bg_threshold: int = 244,
     solid_fill_threshold: int = 45,
+    *,
+    _is_light_bg=None,
+    _chunked: bool = False,
 ) -> Image.Image:
     """Optimizes solid shapes (animals, birds, botanicals, vector clipart silhouettes).
 
@@ -76,6 +114,20 @@ def optimize_silhouette(
     Returns:
         Image.Image: Silhouette-optimized PIL Image.
     """
+    if not _chunked and _should_chunk(image):
+        light = _is_light_bg if _is_light_bg is not None else _detect_light_bg_from_image(image)
+        return _apply_by_bands(
+            image,
+            lambda band: optimize_silhouette(
+                band,
+                clean_background=clean_background,
+                bg_threshold=bg_threshold,
+                solid_fill_threshold=solid_fill_threshold,
+                _is_light_bg=light,
+                _chunked=True,
+            ),
+        )
+
     has_alpha = image.mode == "RGBA"
     working_img = image if has_alpha or image.mode == "RGB" else image.convert("RGB")
     arr = np.array(working_img, dtype=np.uint8)
@@ -84,7 +136,7 @@ def optimize_silhouette(
     if h == 0 or w == 0:
         return image
 
-    is_light_bg = detect_background_polarity(arr)
+    is_light_bg = _is_light_bg if _is_light_bg is not None else detect_background_polarity(arr)
 
     if has_alpha:
         rgb = arr[:, :, :3]
@@ -170,6 +222,8 @@ def optimize_line_art(
     bg_threshold: int = DEFAULT_BG_CLEANUP_THRESHOLD,
     deepen_lines: bool = True,
     dark_threshold: int = DEFAULT_DARK_STROKE_THRESHOLD,
+    *,
+    _chunked: bool = False,
 ) -> Image.Image:
     """Optimizes line art, coloring book pages, and ink drawings.
 
@@ -185,6 +239,19 @@ def optimize_line_art(
     Returns:
         Image.Image: Line-art optimized PIL Image.
     """
+    if not _chunked and _should_chunk(image):
+        return _apply_by_bands(
+            image,
+            lambda band: optimize_line_art(
+                band,
+                clean_background=clean_background,
+                bg_threshold=bg_threshold,
+                deepen_lines=deepen_lines,
+                dark_threshold=dark_threshold,
+                _chunked=True,
+            ),
+        )
+
     has_alpha = image.mode == "RGBA"
     working_img = image if has_alpha or image.mode == "RGB" else image.convert("RGB")
     arr = np.array(working_img, dtype=np.uint8)
@@ -284,6 +351,8 @@ def optimize_color_vector(
     image: Image.Image,
     clean_background: bool = True,
     bg_threshold: int = 250,
+    *,
+    _chunked: bool = False,
 ) -> Image.Image:
     """Cleans only near-white background while preserving flat colors and hard edges.
 
@@ -293,6 +362,17 @@ def optimize_color_vector(
     """
     if not clean_background:
         return image
+
+    if not _chunked and _should_chunk(image):
+        return _apply_by_bands(
+            image,
+            lambda band: optimize_color_vector(
+                band,
+                clean_background=clean_background,
+                bg_threshold=bg_threshold,
+                _chunked=True,
+            ),
+        )
 
     has_alpha = image.mode == "RGBA"
     working_img = image if has_alpha or image.mode == "RGB" else image.convert("RGB")

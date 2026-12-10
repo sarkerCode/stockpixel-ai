@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from stockpixel.config import APP_NAME
 from stockpixel.core.batch_processor import BatchConfig
+from stockpixel.core.preflight import evaluate_preflight
 from stockpixel.core.queue_manager import ImageItem, QueueManager
 from stockpixel.core.worker import BatchWorker
 from stockpixel.ui.components.action_bar import ActionBarWidget
@@ -314,6 +315,58 @@ class MainWindow(QMainWindow):
             )
             return
 
+        # Same-format 5x presets: pre-flight dialog before spending CPU time.
+        allow_below_min_mp = False
+        if settings.get("preset"):
+            eligible, issues = evaluate_preflight(
+                pending_items, settings["scale"], settings["format"]
+            )
+            hard = [i for i in issues if i.kind == "hard"]
+            warnings = [i for i in issues if i.kind == "warning"]
+
+            if hard:
+                details = "\n".join(
+                    f"• {issue.item.filename}: {issue.reason}" for issue in hard
+                )
+                QMessageBox.warning(
+                    self,
+                    "Files Will Be Skipped",
+                    f"These files cannot use this preset and will be skipped:\n\n{details}",
+                )
+
+            if warnings:
+                details = "\n".join(
+                    f"• {issue.item.filename}: {issue.reason}" for issue in warnings
+                )
+                reply = QMessageBox.question(
+                    self,
+                    "Below Minimum Resolution",
+                    f"{details}\n\nProcess these below-minimum images anyway?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                allow_below_min_mp = reply == QMessageBox.Yes
+
+            excluded = hard + ([] if allow_below_min_mp else warnings)
+            if excluded:
+                for issue in excluded:
+                    issue.item.status = "Failed"
+                    issue.item.error_message = issue.reason
+                self._refresh_queue_table()
+
+            eligible, _ = evaluate_preflight(
+                pending_items,
+                settings["scale"],
+                settings["format"],
+                allow_below_min_mp=allow_below_min_mp,
+            )
+            if not eligible:
+                QMessageBox.information(
+                    self, "No Eligible Images", "No images remain to process."
+                )
+                return
+            pending_items = eligible
+
         self.action_bar.set_processing_state(True)
         self.settings_panel.set_enabled(False)
         self.progress_section.set_progress(0)
@@ -329,6 +382,8 @@ class MainWindow(QMainWindow):
             mode=settings.get("mode", "Line Art"),
             model_name=settings.get("model_name"),
             clean_background=settings.get("clean_background", True),
+            pass_models=settings.get("pass_models"),
+            allow_below_min_mp=allow_below_min_mp,
             parent=self,
         )
 

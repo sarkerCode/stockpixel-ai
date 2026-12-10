@@ -278,3 +278,126 @@ def test_batch_worker_cancellation(
 
     assert len(cancelled_called) == 1
     assert worker.is_cancelled()
+
+
+def _make_item(tmp_path: Path, name: str, size, image_format: str) -> ImageItem:
+    return ImageItem(
+        path=tmp_path / name,
+        filename=name,
+        width=size[0],
+        height=size[1],
+        file_size_bytes=1000,
+        image_format=image_format,
+    )
+
+
+def test_resolve_same_format_and_5x_naming(temp_output_dir: Path):
+    """Same-format presets resolve by actual format and use _upscaled_5x."""
+    from stockpixel.config import (
+        MICROSTOCK_MAX_PNG_MB,
+        OUTPUT_PRESET_JPG_TO_JPG_5X,
+        OUTPUT_PRESET_PNG_TO_PNG_5X,
+    )
+    from stockpixel.core.exporter import resolve_same_format
+
+    assert MICROSTOCK_MAX_PNG_MB == 45.0
+    assert resolve_same_format(Path("a.jpg"), OUTPUT_PRESET_JPG_TO_JPG_5X) == "JPG"
+    assert resolve_same_format(Path("a.jpeg"), OUTPUT_PRESET_JPG_TO_JPG_5X, "JPEG") == "JPG"
+    assert resolve_same_format(Path("a.png"), OUTPUT_PRESET_PNG_TO_PNG_5X) == "PNG"
+
+    # Actual decoded format wins over a misleading extension.
+    assert resolve_same_format(Path("a.jpg"), OUTPUT_PRESET_PNG_TO_PNG_5X, "PNG") == "PNG"
+
+    with pytest.raises(ValueError):
+        resolve_same_format(Path("a.png"), OUTPUT_PRESET_JPG_TO_JPG_5X)
+    with pytest.raises(ValueError):
+        resolve_same_format(Path("a.jpg"), OUTPUT_PRESET_PNG_TO_PNG_5X)
+
+    img = Image.new("RGB", (40, 40), (255, 255, 255))
+    jpg_paths = ImageExporter.export_image(
+        image=img,
+        original_path=Path("art.jpg"),
+        output_dir=temp_output_dir,
+        output_format=OUTPUT_PRESET_JPG_TO_JPG_5X,
+        metadata={"format": "JPEG"},
+    )
+    assert jpg_paths[0].name == "art_upscaled_5x.jpg"
+
+    png_paths = ImageExporter.export_image(
+        image=img,
+        original_path=Path("art.png"),
+        output_dir=temp_output_dir,
+        output_format=OUTPUT_PRESET_PNG_TO_PNG_5X,
+        metadata={"format": "PNG"},
+    )
+    assert png_paths[0].name == "art_upscaled_5x.png"
+
+    with pytest.raises(ValueError):
+        ImageExporter.export_image(
+            image=img,
+            original_path=Path("art.png"),
+            output_dir=temp_output_dir,
+            output_format=OUTPUT_PRESET_JPG_TO_JPG_5X,
+            metadata={"format": "PNG"},
+        )
+
+
+def test_preflight_gate(tmp_path: Path):
+    """evaluate_preflight hard-rejects oversize/mismatch, flags below-minimum."""
+    from stockpixel.config import OUTPUT_PRESET_PNG_TO_PNG_5X
+    from stockpixel.core.preflight import evaluate_preflight
+
+    ok = _make_item(tmp_path, "ok.png", (1000, 1000), "PNG")  # 5x -> 25 MP
+    small = _make_item(tmp_path, "small.png", (300, 300), "PNG")  # 5x -> 2.25 MP
+    huge = _make_item(tmp_path, "huge.png", (3000, 3000), "PNG")  # 5x -> 225 MP
+    wrong_kind = _make_item(tmp_path, "photo.jpg", (1000, 1000), "JPEG")
+
+    items = [(0, ok), (1, small), (2, huge), (3, wrong_kind)]
+
+    eligible, issues = evaluate_preflight(items, 5, OUTPUT_PRESET_PNG_TO_PNG_5X)
+    assert [i.filename for _, i in eligible] == ["ok.png"]
+    kinds = {issue.item.filename: issue.kind for issue in issues}
+    assert kinds == {"small.png": "warning", "huge.png": "hard", "photo.jpg": "hard"}
+
+    eligible2, _ = evaluate_preflight(
+        items, 5, OUTPUT_PRESET_PNG_TO_PNG_5X, allow_below_min_mp=True
+    )
+    assert [i.filename for _, i in eligible2] == ["ok.png", "small.png"]
+
+
+def test_exporter_adobe_standard_metadata(temp_output_dir: Path):
+    """Preset exports embed sRGB + 300 DPI and strip EXIF (JPG)."""
+    from stockpixel.config import OUTPUT_PRESET_JPG_TO_JPG_5X, OUTPUT_PRESET_PNG_TO_PNG_5X
+    from stockpixel.engine.image_utils import srgb_profile_bytes
+
+    srgb = srgb_profile_bytes()
+    img = Image.new("RGB", (48, 48), (200, 100, 50))
+
+    jpg_path = ImageExporter.export_image(
+        image=img,
+        original_path=Path("art.jpg"),
+        output_dir=temp_output_dir,
+        output_format=OUTPUT_PRESET_JPG_TO_JPG_5X,
+        metadata={"format": "JPEG", "icc_profile": srgb, "exif": b"Exif\x00\x00fake"},
+    )[0]
+    with Image.open(jpg_path) as saved:
+        assert saved.format == "JPEG"
+        assert saved.size == (48, 48)
+        assert saved.info.get("dpi") == (300, 300)
+        assert saved.info.get("icc_profile")
+        assert not dict(saved.getexif())
+
+    rgba = Image.new("RGBA", (48, 48), (10, 20, 30, 128))
+    png_path = ImageExporter.export_image(
+        image=rgba,
+        original_path=Path("art.png"),
+        output_dir=temp_output_dir,
+        output_format=OUTPUT_PRESET_PNG_TO_PNG_5X,
+        metadata={"format": "PNG", "icc_profile": srgb},
+    )[0]
+    with Image.open(png_path) as saved:
+        assert saved.format == "PNG"
+        assert saved.mode == "RGBA"
+        # PNG stores DPI as pixels-per-metre, so it round-trips as ~300.
+        assert tuple(round(v) for v in saved.info.get("dpi")) == (300, 300)
+        assert saved.info.get("icc_profile")

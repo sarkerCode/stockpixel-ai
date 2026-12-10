@@ -23,6 +23,8 @@ hiddenimports = [
     "PIL",
     "PIL.Image",
     "PIL.ImageDraw",
+    "PIL.ImageCms",
+    "PIL.ImageOps",
     "cv2",
     "numpy",
     "PySide6",

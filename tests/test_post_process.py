@@ -158,3 +158,22 @@ def test_apply_mode_post_processing_dispatcher():
 
     res_illus = apply_mode_post_processing(img, mode="Illustration")
     assert res_illus.size == (40, 40)
+
+
+def test_post_process_chunking_is_identical(monkeypatch):
+    """Row-banded processing must produce output identical to whole-image."""
+    import stockpixel.engine.post_process as pp
+
+    rng = np.random.default_rng(7)
+    arr = rng.integers(0, 256, size=(200, 150, 3), dtype=np.uint8)
+    img = Image.fromarray(arr, mode="RGB")
+
+    for mode in ("Silhouette", "Line Art", "Color Vector", "Illustration"):
+        monkeypatch.setattr(pp, "_CHUNK_PIXEL_THRESHOLD", 10**18)
+        whole = np.asarray(pp.apply_mode_post_processing(img, mode=mode))
+
+        monkeypatch.setattr(pp, "_CHUNK_PIXEL_THRESHOLD", 100)
+        monkeypatch.setattr(pp, "_ROW_CHUNK", 64)
+        banded = np.asarray(pp.apply_mode_post_processing(img, mode=mode))
+
+        np.testing.assert_array_equal(banded, whole)

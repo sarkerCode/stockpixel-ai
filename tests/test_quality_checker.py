@@ -70,6 +70,32 @@ def test_quality_check_aspect_ratio_warning(tmp_path: Path):
     assert ratio_check.status == "WARNING"
 
 
+def test_quality_check_png_transparency_and_size(tmp_path: Path):
+    """Opaque PNG warns; transparent PNG passes; >45 MB PNG fails size check."""
+    # Opaque RGB PNG -> WARNING on transparency
+    p_opaque = tmp_path / "opaque.png"
+    Image.new("RGB", (800, 800), (255, 255, 255)).save(p_opaque)
+    report = MicrostockQualityChecker.analyze(p_opaque)
+    t_check = next(c for c in report.checks if c.name == "PNG Transparency")
+    assert t_check.status == "WARNING"
+
+    # Transparent RGBA PNG -> PASS
+    p_trans = tmp_path / "trans.png"
+    Image.new("RGBA", (800, 800), (0, 0, 0, 0)).save(p_trans)
+    report = MicrostockQualityChecker.analyze(p_trans)
+    t_check = next(c for c in report.checks if c.name == "PNG Transparency")
+    assert t_check.status == "PASS"
+
+    # Oversized PNG (padded past 45 MB) -> FAIL on file size
+    p_big = tmp_path / "big.png"
+    Image.new("RGBA", (100, 100), (0, 0, 0, 0)).save(p_big)
+    with open(p_big, "ab") as fh:
+        fh.write(b"\x00" * (46 * 1024 * 1024))
+    report = MicrostockQualityChecker.analyze(p_big)
+    s_check = next(c for c in report.checks if c.name == "File Size")
+    assert s_check.status == "FAIL"
+
+
 def test_quality_check_background_cleanliness(tmp_path: Path):
     """Tests background cleanliness check detecting pure white vs hazy background."""
     # 1. Pure white

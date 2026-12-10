@@ -11,12 +11,18 @@ from stockpixel.config import (
     DEFAULT_PROCESSING_MODE,
     DEFAULT_TILE_PAD,
     DEFAULT_TILE_SIZE,
+    FINAL_RESAMPLER_5X,
     MODE_ILLUSTRATION,
     MODE_LINE_ART,
     MODE_SILHOUETTE,
+    OUTPUT_PRESET_JPG_TO_JPG_5X,
+    OUTPUT_PRESET_PNG_TO_PNG_5X,
+    PRESET_JPG_PASS_MODELS,
+    PRESET_PNG_PASS_MODELS,
     UPSCALED_FOLDER_NAME,
 )
 from stockpixel.core.exporter import ImageExporter
+from stockpixel.core.preflight import evaluate_preflight
 from stockpixel.core.queue_manager import ImageItem
 from stockpixel.engine.image_utils import load_image
 from stockpixel.engine.post_process import apply_mode_post_processing
@@ -53,6 +59,8 @@ class BatchWorker(QThread):
         tile_size: int = DEFAULT_TILE_SIZE,
         tile_overlap: int = DEFAULT_TILE_PAD,
         jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+        pass_models: Optional[Tuple[str, str]] = None,
+        allow_below_min_mp: bool = False,
         parent=None,
     ):
         """Initializes the BatchWorker.
@@ -91,6 +99,8 @@ class BatchWorker(QThread):
         self.tile_size = tile_size
         self.tile_overlap = tile_overlap
         self.jpeg_quality = jpeg_quality
+        self.pass_models = tuple(pass_models) if pass_models else None
+        self.allow_below_min_mp = allow_below_min_mp
 
         self._is_cancelled: bool = False
 
@@ -120,11 +130,29 @@ class BatchWorker(QThread):
         try:
             # Initialize AI upscaler once for the entire batch
             try:
-                upscaler = Waifu2xUpscaler(
-                    model_name=self.model_name,
-                    tile_size=self.tile_size,
-                    tile_overlap=self.tile_overlap,
-                )
+                # Same-format 5x presets carry a measured per-pass model policy.
+                effective_pass_models = self.pass_models
+                fmt_upper = str(self.output_format).upper().strip()
+                if not effective_pass_models:
+                    if fmt_upper == OUTPUT_PRESET_JPG_TO_JPG_5X:
+                        effective_pass_models = PRESET_JPG_PASS_MODELS
+                    elif fmt_upper == OUTPUT_PRESET_PNG_TO_PNG_5X:
+                        effective_pass_models = PRESET_PNG_PASS_MODELS
+
+                if effective_pass_models:
+                    upscaler = Waifu2xUpscaler(
+                        model_name=effective_pass_models[0],
+                        pass_model_name=effective_pass_models[1],
+                        tile_size=self.tile_size,
+                        tile_overlap=self.tile_overlap,
+                        final_resampler=FINAL_RESAMPLER_5X,
+                    )
+                else:
+                    upscaler = Waifu2xUpscaler(
+                        model_name=self.model_name,
+                        tile_size=self.tile_size,
+                        tile_overlap=self.tile_overlap,
+                    )
             except Exception as e:
                 logger.error(f"Failed to load AI model '{self.model_name}': {e}")
                 for row_idx, item in self.items:
@@ -150,6 +178,18 @@ class BatchWorker(QThread):
                 upscaled: Optional[Image.Image] = None
 
                 try:
+                    # 0. Pre-flight gate: reject ineligible files before any
+                    # expensive inference work is spent on them.
+                    eligible_items, issues = evaluate_preflight(
+                        [(row_idx, item)],
+                        self.scale_factor,
+                        self.output_format,
+                        allow_below_min_mp=self.allow_below_min_mp,
+                    )
+                    if not eligible_items:
+                        reason = issues[0].reason if issues else "Failed pre-flight check."
+                        raise ValueError(reason)
+
                     # 1. Load image and metadata
                     img, metadata = load_image(item.path)
 

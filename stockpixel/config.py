@@ -89,7 +89,11 @@ DEFAULT_JPEG_SUBSAMPLING = 0  # 4:4:4 highest quality
 #   tile 256 + overlap 16 -> 47.5 s for 500x500 -> 1000x1000 (2x)
 #   tile 384 + overlap 8  -> 30.1 s for the same job (~37% faster)
 # The smaller overlap still gives 16 output pixels of linear blend border.
-DEFAULT_TILE_SIZE = 384  # Larger tiles => fewer ONNX calls, still far below 2 GB RAM
+# Memory audit (2026-12, process PeakWorkingSetSize): a single 384px-tile
+# inference grows the ONNX arena to ~1.6 GB, while a 256px tile peaks at
+# ~0.5 GB. Tile 256 is therefore the default despite being slower: it keeps
+# full-cap 5x jobs inside the <2 GB budget on this 8 GB laptop.
+DEFAULT_TILE_SIZE = 256
 DEFAULT_TILE_PAD = 8     # Overlap padding to avoid boundary seam artifacts
 NUM_THREADS = max(1, min(4, (os.cpu_count() or 2)))
 
@@ -105,7 +109,27 @@ MICROSTOCK_RECOMMENDED_MP = 8.0       # Recommended >= 8-12 MP for premium vecto
 MICROSTOCK_MAX_MEGAPIXELS = 100.0      # Maximum upload ceiling
 MICROSTOCK_MAX_DIMENSION = 12000       # Maximum edge length
 MICROSTOCK_MAX_JPEG_MB = 45.0          # Adobe Stock maximum file size
+MICROSTOCK_MAX_PNG_MB = 45.0           # Same adopted upload ceiling for PNG assets
 MICROSTOCK_MIN_JPEG_KB = 300.0         # Under 300 KB indicates excessive compression
+
+# Same-format 5x presets (JPG -> JPG / PNG -> PNG at a locked 5x factor).
+# The format sentinels are resolved per-file by ImageExporter.resolve_same_format().
+OUTPUT_PRESET_JPG_TO_JPG_5X = "JPG_TO_JPG_5X"
+OUTPUT_PRESET_PNG_TO_PNG_5X = "PNG_TO_PNG_5X"
+OUTPUT_PRESETS_5X = (OUTPUT_PRESET_JPG_TO_JPG_5X, OUTPUT_PRESET_PNG_TO_PNG_5X)
+# Preset -> (required source kind, output format label)
+OUTPUT_PRESET_MAP = {
+    OUTPUT_PRESET_JPG_TO_JPG_5X: ("JPG", "JPG"),
+    OUTPUT_PRESET_PNG_TO_PNG_5X: ("PNG", "PNG"),
+}
+OUTPUT_SUFFIX_5X = "_upscaled_5x"
+
+# Per-pass ONNX model policy for the 5x presets. Filled in after the Step 6
+# A/B measurement on target hardware; PNG preset never denoises by default.
+PRESET_JPG_PASS_MODELS = ("noise1_scale2x", "scale2x")
+PRESET_PNG_PASS_MODELS = ("scale2x", "scale2x")
+# Resampler for the final 1.25x of 5x ("lanczos" or "bicubic"); A/B-measured.
+FINAL_RESAMPLER_5X = "lanczos"
 
 # Color System (Modern Slate / Sky Blue Palette)
 COLOR_PRIMARY = "#0EA5E9"        # Sky Blue Primary

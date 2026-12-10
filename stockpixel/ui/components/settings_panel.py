@@ -29,6 +29,10 @@ from stockpixel.config import (
     MODE_ONE_LINE,
     MODE_SILHOUETTE,
     OUTPUT_FORMATS,
+    OUTPUT_PRESET_JPG_TO_JPG_5X,
+    OUTPUT_PRESET_PNG_TO_PNG_5X,
+    PRESET_JPG_PASS_MODELS,
+    PRESET_PNG_PASS_MODELS,
     PROCESSING_MODES,
     UPSCALE_FACTORS,
 )
@@ -43,6 +47,7 @@ class SettingsPanel(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("cardFrame")
+        self._preset = None
         self._init_ui()
 
     def _init_ui(self):
@@ -90,6 +95,25 @@ class SettingsPanel(QFrame):
         grid.addWidget(self.combo_format, 1, 2)
 
         main_layout.addLayout(grid)
+
+        # Same-format 5x presets (lock factor + format + model policy)
+        preset_layout = QHBoxLayout()
+        preset_layout.setSpacing(12)
+        lbl_preset = QLabel("5x Preset:", self)
+        lbl_preset.setObjectName("labelSecondary")
+        self.combo_preset = QComboBox(self)
+        self.combo_preset.addItem("Custom (manual settings)", None)
+        self.combo_preset.addItem("JPG → JPG · 5x", OUTPUT_PRESET_JPG_TO_JPG_5X)
+        self.combo_preset.addItem("PNG → PNG · 5x", OUTPUT_PRESET_PNG_TO_PNG_5X)
+        self.combo_preset.setToolTip(
+            "JPG → JPG 5x: noise1+scale2x hybrid, q95 sRGB JPG. "
+            "PNG → PNG 5x: scale2x, lossless PNG (alpha preserved). "
+            "Incompatible files are skipped before processing."
+        )
+        self.combo_preset.currentIndexChanged.connect(self._on_preset_changed)
+        preset_layout.addWidget(lbl_preset)
+        preset_layout.addWidget(self.combo_preset, stretch=1)
+        main_layout.addLayout(preset_layout)
 
         # Enhancement Options Row
         options_layout = QHBoxLayout()
@@ -185,8 +209,25 @@ class SettingsPanel(QFrame):
             self.edit_output_dir.setText(selected_dir)
             self.output_dir_changed.emit(selected_dir)
 
+    def _on_preset_changed(self, _index: int):
+        """Locks factor/format/denoise when a same-format 5x preset is active."""
+        self._preset = self.combo_preset.currentData()
+        locked = self._preset is not None
+        if locked:
+            self.combo_factor.setCurrentIndex(UPSCALE_FACTORS.index(5))
+            self.combo_format.setCurrentText(
+                "JPG" if self._preset == OUTPUT_PRESET_JPG_TO_JPG_5X else "PNG"
+            )
+            # Informational only: the preset pass-model policy drives inference.
+            self.chk_denoise.setChecked(self._preset == OUTPUT_PRESET_JPG_TO_JPG_5X)
+        self.combo_factor.setEnabled(not locked)
+        self.combo_format.setEnabled(not locked)
+        self.chk_denoise.setEnabled(not locked)
+
     def _on_mode_changed(self, mode: str):
         """Automatically updates default processing flags based on active category."""
+        if getattr(self, "_preset", None) is not None:
+            return  # preset model policy is locked; do not flip denoise
         if mode in (MODE_ILLUSTRATION, MODE_ONE_LINE, MODE_COLOR_VECTOR):
             # Clean AI-generated / flat-color sources: denoising would soften
             # thin strokes and blur crisp vector color boundaries.
@@ -221,11 +262,23 @@ class SettingsPanel(QFrame):
         else:
             out_dir = DEFAULT_OUTPUT_DIR
 
+        if self._preset == OUTPUT_PRESET_JPG_TO_JPG_5X:
+            pass_models = PRESET_JPG_PASS_MODELS
+            effective_format = OUTPUT_PRESET_JPG_TO_JPG_5X
+        elif self._preset == OUTPUT_PRESET_PNG_TO_PNG_5X:
+            pass_models = PRESET_PNG_PASS_MODELS
+            effective_format = OUTPUT_PRESET_PNG_TO_PNG_5X
+        else:
+            pass_models = None
+            effective_format = self.combo_format.currentText()
+
         return {
             "mode": mode,
             "model_name": model_name,
             "scale": self.combo_factor.currentData(),
-            "format": self.combo_format.currentText(),
+            "format": effective_format,
+            "preset": self._preset,
+            "pass_models": pass_models,
             "clean_background": self.chk_clean_bg.isChecked(),
             "denoise": denoise,
             "save_in_source_folder": save_in_source,
@@ -234,11 +287,13 @@ class SettingsPanel(QFrame):
 
     def set_enabled(self, enabled: bool):
         """Enable or disable controls during processing."""
+        locked = getattr(self, "_preset", None) is not None
         self.combo_mode.setEnabled(enabled)
-        self.combo_factor.setEnabled(enabled)
-        self.combo_format.setEnabled(enabled)
+        self.combo_preset.setEnabled(enabled)
+        self.combo_factor.setEnabled(enabled and not locked)
+        self.combo_format.setEnabled(enabled and not locked)
         self.chk_clean_bg.setEnabled(enabled)
-        self.chk_denoise.setEnabled(enabled)
+        self.chk_denoise.setEnabled(enabled and not locked)
         self.chk_same_folder.setEnabled(enabled)
         is_custom = enabled and not self.chk_same_folder.isChecked()
         self.edit_output_dir.setEnabled(is_custom)

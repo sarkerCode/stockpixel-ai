@@ -176,7 +176,7 @@ Last Updated: 2026-11-26
 
 Test runner: `pytest` in `.venv`  
 Command: `.\.venv\Scripts\python.exe -m pytest -q`
-Result: **80 passed in 56.66s** (latest run after Phase 20)
+Result: **92 passed** (latest run after Section 21)
 
 - `tests/test_batch_processing.py` (6 tests) ➔ **ALL PASSED**
 - `tests/test_onnx_engine.py` (7 tests) ➔ **ALL PASSED**
@@ -537,3 +537,51 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
   enclosed same-color motif. Full suite: **80 tests passing**.
 - [x] Rebuilt the standalone EXE at `dist\StockPixel-AI\StockPixel-AI.exe`
   (11/26/2026 1:05 AM) and smoke tested `--test` with exit code 0.
+
+---
+
+## 21. Same-Format 5x Presets (JPG -> JPG / PNG -> PNG)
+
+- [x] Added two locked presets (`OUTPUT_PRESET_JPG_TO_JPG_5X`,
+  `OUTPUT_PRESET_PNG_TO_PNG_5X` in `config.py`) that force **5x + matching
+  format + measured per-pass model policy**; manual JPG/PNG/JPG+PNG modes are
+  unchanged. Outputs use the `_upscaled_5x` suffix in the existing
+  `upscaled/` folder and never overwrite originals.
+- [x] **Pre-flight gate** (`stockpixel/core/preflight.py`): pure helper +
+  worker re-check before inference. Same-format mismatch (detected by the
+  actual decoded format, not just extension), output >100 MP, or output
+  edge >12000px is a hard skip; output <4 MP is a warning that needs user
+  confirmation in the pre-flight dialog (`main_window.py`).
+- [x] **Input normalization** (`engine/image_utils.py`): EXIF transpose
+  (stale EXIF dropped), CMYK/palette/LA/grayscale -> RGB/RGBA, ImageCms
+  conversion of non-sRGB profiles to sRGB (already-sRGB skipped, corrupt ICC
+  falls back safely). `queue_manager.py` dimensions are EXIF-aware.
+- [x] **Memory-safe conversion paths**: chunked tensor->PIL conversion and
+  row-banded post-processing (`engine/post_process.py`) — both verified
+  pixel-identical to the whole-image paths by equivalence tests.
+- [x] **PNG alpha correctness**: alpha is resized exactly once straight to
+  the final size (the old 5x path resized 4x then again to 5x), and fully
+  transparent pixels get the nearest opaque color via
+  `cv2.distanceTransformWithLabels` edge extension (no premultiply dark
+  halo; regression-tested).
+- [x] **Quality A/B on synthetic ground truth** (480px HR downscaled to
+  96px, JPEG q82, measured on target hardware): JPG hybrid
+  `noise1_scale2x + scale2x` scored PSNR **20.80** with zero residual flat
+  noise, vs 20.63 for noise1+noise1 and 19.16 for scale2x+scale2x. Lanczos
+  beat Bicubic for the final 1.25x (20.80 vs 20.67). PNG preset uses
+  `scale2x + scale2x`. Two ONNX sessions are loaded once per batch.
+- [x] **Export standards**: preset JPG = q95, 4:4:4, normalized sRGB ICC
+  embed, EXIF stripped, 300 DPI, header-only verify (bad files deleted);
+  preset PNG = lossless level 6, alpha preserved, sRGB, 300 DPI.
+  `quality_checker.py` now FAILs PNG >45 MB and WARNINGs opaque PNG
+  (Adobe Stock expects PNG mainly for transparent isolated assets).
+- [x] **Memory audit drove two fixes**: single-tile ONNX arena at tile 384
+  measured ~1.6 GB peak, so `DEFAULT_TILE_SIZE` is now **256** (~0.5 GB
+  arena; quality unchanged, only tile partitioning). A full-cap audit
+  (2000x2000 -> 10000x10000 sparse RGBA, 5x + post) peaked at **3069 MB**
+  before banding and **1683 MB** after banded pass 2 — inside the <2 GB
+  budget. Dense 1000x1000 JPG-like hybrid 5x: **487 s, peak 1301 MB**
+  (measured, i5-3210M).
+- [x] Full suite: **92 tests passing** (12 new). Rebuilt the standalone EXE
+  via `build.py` incl. `PIL.ImageCms`/`PIL.ImageOps` bundle check and
+  `--test` smoke.

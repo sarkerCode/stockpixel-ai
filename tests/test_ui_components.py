@@ -77,6 +77,49 @@ def test_settings_panel_defaults(qapp):
     assert settings["clean_background"] is True
     assert settings["denoise"] is False
     assert settings["output_dir"] is not None
+    assert settings["preset"] is None
+    assert settings["pass_models"] is None
+
+
+def test_settings_panel_5x_preset_locks(qapp):
+    """Selecting a 5x preset locks factor/format/denoise and sets pass models."""
+    from stockpixel.config import (
+        OUTPUT_PRESET_JPG_TO_JPG_5X,
+        OUTPUT_PRESET_PNG_TO_PNG_5X,
+        PRESET_JPG_PASS_MODELS,
+        PRESET_PNG_PASS_MODELS,
+    )
+
+    panel = SettingsPanel()
+    presets = panel.combo_preset
+    jpg_idx = presets.findData(OUTPUT_PRESET_JPG_TO_JPG_5X)
+    png_idx = presets.findData(OUTPUT_PRESET_PNG_TO_PNG_5X)
+    assert jpg_idx >= 0 and png_idx >= 0
+
+    presets.setCurrentIndex(jpg_idx)
+    settings = panel.get_settings()
+    assert settings["preset"] == OUTPUT_PRESET_JPG_TO_JPG_5X
+    assert settings["format"] == OUTPUT_PRESET_JPG_TO_JPG_5X
+    assert settings["scale"] == 5
+    assert settings["pass_models"] == PRESET_JPG_PASS_MODELS
+    assert not panel.combo_factor.isEnabled()
+    assert not panel.combo_format.isEnabled()
+    assert not panel.chk_denoise.isEnabled()
+
+    # Mode change must not unlock the preset denoise policy.
+    panel.combo_mode.setCurrentText("Silhouette")
+    assert panel.chk_denoise.isChecked() is True
+
+    presets.setCurrentIndex(png_idx)
+    settings = panel.get_settings()
+    assert settings["format"] == OUTPUT_PRESET_PNG_TO_PNG_5X
+    assert settings["pass_models"] == PRESET_PNG_PASS_MODELS
+    assert panel.chk_denoise.isChecked() is False
+
+    # Back to custom restores manual control.
+    presets.setCurrentIndex(0)
+    assert panel.combo_factor.isEnabled()
+    assert panel.get_settings()["preset"] is None
 
 
 def test_header_credit_and_shortcuts(qapp):

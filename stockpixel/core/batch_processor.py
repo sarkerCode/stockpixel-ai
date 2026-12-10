@@ -31,6 +31,8 @@ class BatchConfig:
     tile_size: int = DEFAULT_TILE_SIZE
     tile_overlap: int = DEFAULT_TILE_PAD
     jpeg_quality: int = DEFAULT_JPEG_QUALITY
+    pass_models: Optional[Tuple[str, str]] = None
+    allow_below_min_mp: bool = False
 
 
 class BatchProcessor:
@@ -69,6 +71,8 @@ class BatchProcessor:
             tile_size=cfg.tile_size,
             tile_overlap=cfg.tile_overlap,
             jpeg_quality=cfg.jpeg_quality,
+            pass_models=cfg.pass_models,
+            allow_below_min_mp=cfg.allow_below_min_mp,
             parent=parent,
         )
         self._active_worker = worker
