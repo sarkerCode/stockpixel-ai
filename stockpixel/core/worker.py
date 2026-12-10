@@ -12,7 +12,7 @@ from stockpixel.config import (
     DEFAULT_TILE_PAD,
     DEFAULT_TILE_SIZE,
     FINAL_RESAMPLER_5X,
-    MODE_ILLUSTRATION,
+    MODE_PRESETS,
     MODE_LINE_ART,
     MODE_SILHOUETTE,
     OUTPUT_PRESET_JPG_TO_JPG_5X,
@@ -90,10 +90,13 @@ class BatchWorker(QThread):
         self.clean_background = clean_background
 
         if not model_name:
-            if mode == MODE_ILLUSTRATION:
-                self.model_name = "scale2x"
-            else:
-                self.model_name = "noise1_scale2x"
+            # Lowest precedence: mode default (see ModePreset in config.py).
+            mode_preset = MODE_PRESETS.get(mode)
+            self.model_name = (
+                "noise1_scale2x"
+                if mode_preset is None or mode_preset.denoise_default
+                else "scale2x"
+            )
         else:
             self.model_name = model_name
 

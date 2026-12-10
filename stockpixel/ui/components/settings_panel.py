@@ -27,6 +27,7 @@ from stockpixel.config import (
     MODE_ILLUSTRATION,
     MODE_LINE_ART,
     MODE_ONE_LINE,
+    MODE_PRESETS,
     MODE_SILHOUETTE,
     OUTPUT_FORMATS,
     OUTPUT_PRESET_JPG_TO_JPG_5X,
@@ -259,19 +260,12 @@ class SettingsPanel(QFrame):
         """Automatically updates default processing flags based on active category."""
         if getattr(self, "_preset", None) is not None:
             return  # preset model policy is locked; do not flip denoise
-        if mode in (MODE_ILLUSTRATION, MODE_ONE_LINE, MODE_COLOR_VECTOR):
-            # Clean AI-generated / flat-color sources: denoising would soften
-            # thin strokes and blur crisp vector color boundaries.
-            self.chk_denoise.setChecked(False)
-            self.chk_clean_bg.setChecked(True)
-        elif mode == MODE_SILHOUETTE:
-            # Solid shapes benefit from strong artifact suppression & pure background
-            self.chk_denoise.setChecked(True)
-            self.chk_clean_bg.setChecked(True)
-        else:
-            # Line Art
-            self.chk_denoise.setChecked(True)
-            self.chk_clean_bg.setChecked(True)
+        preset = MODE_PRESETS.get(mode)
+        if preset is not None:
+            # Mode seeds the toggle; the user can still flip it afterwards
+            # (clean AI-generated sources keep thin strokes sans denoise).
+            self.chk_denoise.setChecked(preset.denoise_default)
+        self.chk_clean_bg.setChecked(True)
 
     def get_settings(self) -> dict:
         """Returns the currently selected configuration settings."""

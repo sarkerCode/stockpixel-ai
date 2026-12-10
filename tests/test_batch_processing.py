@@ -600,3 +600,14 @@ def test_batch_worker_oversize_png_warning(qtbot, tmp_path, temp_output_dir, mon
     assert item.output_paths[0].exists()
     assert len(item.output_warnings) == 1
     assert "exceeds" in item.output_warnings[0] and "MB" in item.output_warnings[0]
+
+def test_mode_preset_precedence():
+    """Worker model resolution: explicit > mode default (denoise map)."""
+    from stockpixel.core.worker import BatchWorker as _BW
+
+    w_clean = _BW(items=[], mode="Illustration")
+    assert w_clean.model_name == "scale2x"
+    w_sil = _BW(items=[], mode="Silhouette")
+    assert w_sil.model_name == "noise1_scale2x"
+    w_explicit = _BW(items=[], mode="Silhouette", model_name="scale2x")
+    assert w_explicit.model_name == "scale2x"

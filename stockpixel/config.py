@@ -2,6 +2,7 @@
 
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 # Application Metadata
@@ -72,6 +73,27 @@ PROCESSING_MODES = [
     MODE_ILLUSTRATION,
 ]
 DEFAULT_PROCESSING_MODE = MODE_COLOR_VECTOR
+
+
+@dataclass(frozen=True)
+class ModePreset:
+    """Default enhancement flags for a processing mode.
+
+    Precedence (highest first): Adobe preset pass models > the user's
+    denoise toggle > this mode default. The mode default only seeds the
+    toggle and serves as the worker fallback when no model was requested.
+    """
+
+    denoise_default: bool
+
+
+MODE_PRESETS = {
+    MODE_COLOR_VECTOR: ModePreset(denoise_default=False),
+    MODE_ONE_LINE: ModePreset(denoise_default=False),
+    MODE_ILLUSTRATION: ModePreset(denoise_default=False),
+    MODE_SILHOUETTE: ModePreset(denoise_default=True),
+    MODE_LINE_ART: ModePreset(denoise_default=True),
+}
 
 # Upscale Settings Options
 UPSCALE_FACTORS = [2, 4, 5]
