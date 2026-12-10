@@ -60,6 +60,34 @@ class SettingsPanel(QFrame):
         title.setObjectName("sectionTitle")
         main_layout.addWidget(title)
 
+        # Stock Export preset (separate dropdown, top decision):
+        # Manual = fast custom upscale for vectorizing;
+        # JPG_Adobe / PNG_Adobe = locked same-format 5x for stock upload.
+        preset_layout = QHBoxLayout()
+        preset_layout.setSpacing(12)
+        lbl_preset = QLabel("Stock Export:", self)
+        lbl_preset.setObjectName("labelSecondary")
+        self.combo_preset = QComboBox(self)
+        self.combo_preset.addItem("Manual (Fast Upscale)", None)
+        self.combo_preset.addItem("JPG_Adobe", OUTPUT_PRESET_JPG_TO_JPG_5X)
+        self.combo_preset.addItem("PNG_Adobe", OUTPUT_PRESET_PNG_TO_PNG_5X)
+        self.combo_preset.setToolTip(
+            "JPG_Adobe: locked 5x JPG to JPG, hybrid denoise, q95 sRGB — "
+            "for Adobe Stock + Dreamstime. "
+            "PNG_Adobe: locked 5x PNG to PNG, lossless alpha preserved — "
+            "for Adobe Stock + Dreamstime. "
+            "Manual: fast custom upscale, best before vector tracing."
+        )
+        self.combo_preset.currentIndexChanged.connect(self._on_preset_changed)
+        preset_layout.addWidget(lbl_preset)
+        preset_layout.addWidget(self.combo_preset, stretch=1)
+        main_layout.addLayout(preset_layout)
+
+        self.lbl_preset_info = QLabel("", self)
+        self.lbl_preset_info.setObjectName("labelSecondary")
+        self.lbl_preset_info.setWordWrap(True)
+        main_layout.addWidget(self.lbl_preset_info)
+
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(8)
@@ -95,25 +123,6 @@ class SettingsPanel(QFrame):
         grid.addWidget(self.combo_format, 1, 2)
 
         main_layout.addLayout(grid)
-
-        # Same-format 5x presets (lock factor + format + model policy)
-        preset_layout = QHBoxLayout()
-        preset_layout.setSpacing(12)
-        lbl_preset = QLabel("5x Preset:", self)
-        lbl_preset.setObjectName("labelSecondary")
-        self.combo_preset = QComboBox(self)
-        self.combo_preset.addItem("Custom (manual settings)", None)
-        self.combo_preset.addItem("JPG → JPG · 5x", OUTPUT_PRESET_JPG_TO_JPG_5X)
-        self.combo_preset.addItem("PNG → PNG · 5x", OUTPUT_PRESET_PNG_TO_PNG_5X)
-        self.combo_preset.setToolTip(
-            "JPG → JPG 5x: noise1+scale2x hybrid, q95 sRGB JPG. "
-            "PNG → PNG 5x: scale2x, lossless PNG (alpha preserved). "
-            "Incompatible files are skipped before processing."
-        )
-        self.combo_preset.currentIndexChanged.connect(self._on_preset_changed)
-        preset_layout.addWidget(lbl_preset)
-        preset_layout.addWidget(self.combo_preset, stretch=1)
-        main_layout.addLayout(preset_layout)
 
         # Enhancement Options Row
         options_layout = QHBoxLayout()
@@ -176,6 +185,7 @@ class SettingsPanel(QFrame):
         # Sync the enhancement flags with the initial mode (the signal is
         # connected after setCurrentText, so it does not fire during setup).
         self._on_mode_changed(self.combo_mode.currentText())
+        self._update_preset_info()
 
     def _on_same_folder_toggled(self, checked: bool):
         """Toggles between saving in source image directory vs custom folder."""
@@ -209,6 +219,26 @@ class SettingsPanel(QFrame):
             self.edit_output_dir.setText(selected_dir)
             self.output_dir_changed.emit(selected_dir)
 
+    def _update_preset_info(self):
+        """Updates the helper line under the Stock Export dropdown."""
+        if self._preset == OUTPUT_PRESET_JPG_TO_JPG_5X:
+            self.lbl_preset_info.setText(
+                "JPG_Adobe locked: 5x · JPG · q95 sRGB · hybrid denoise · "
+                "Adobe Stock + Dreamstime-ready"
+            )
+            self.lbl_preset_info.setStyleSheet("color: #0284C7;")
+        elif self._preset == OUTPUT_PRESET_PNG_TO_PNG_5X:
+            self.lbl_preset_info.setText(
+                "PNG_Adobe locked: 5x · PNG lossless · alpha preserved · "
+                "Adobe Stock + Dreamstime-ready"
+            )
+            self.lbl_preset_info.setStyleSheet("color: #0284C7;")
+        else:
+            self.lbl_preset_info.setText(
+                "Manual settings — fast custom upscale, best before vector tracing."
+            )
+            self.lbl_preset_info.setStyleSheet("")
+
     def _on_preset_changed(self, _index: int):
         """Locks factor/format/denoise when a same-format 5x preset is active."""
         self._preset = self.combo_preset.currentData()
@@ -223,6 +253,7 @@ class SettingsPanel(QFrame):
         self.combo_factor.setEnabled(not locked)
         self.combo_format.setEnabled(not locked)
         self.chk_denoise.setEnabled(not locked)
+        self._update_preset_info()
 
     def _on_mode_changed(self, mode: str):
         """Automatically updates default processing flags based on active category."""

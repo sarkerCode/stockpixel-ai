@@ -371,7 +371,14 @@ class MainWindow(QMainWindow):
         self.settings_panel.set_enabled(False)
         self.progress_section.set_progress(0)
         self.progress_section.update_counts(0, 0, len(pending_items))
-        self.progress_section.update_status("Starting AI upscaling...")
+        preset = settings.get("preset")
+        if preset:
+            preset_label = (
+                "JPG_Adobe" if "JPG" in str(preset).upper() else "PNG_Adobe"
+            )
+            self.progress_section.update_status(f"Starting {preset_label} 5x batch...")
+        else:
+            self.progress_section.update_status("Starting AI upscaling...")
 
         self.worker = BatchWorker(
             items=pending_items,

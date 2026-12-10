@@ -79,6 +79,13 @@ def test_settings_panel_defaults(qapp):
     assert settings["output_dir"] is not None
     assert settings["preset"] is None
     assert settings["pass_models"] is None
+    # Separate Stock Export dropdown with the Adobe preset names.
+    assert [panel.combo_preset.itemText(i) for i in range(panel.combo_preset.count())] == [
+        "Manual (Fast Upscale)",
+        "JPG_Adobe",
+        "PNG_Adobe",
+    ]
+    assert "Manual settings" in panel.lbl_preset_info.text()
 
 
 def test_settings_panel_5x_preset_locks(qapp):
@@ -105,6 +112,8 @@ def test_settings_panel_5x_preset_locks(qapp):
     assert not panel.combo_factor.isEnabled()
     assert not panel.combo_format.isEnabled()
     assert not panel.chk_denoise.isEnabled()
+    assert "JPG_Adobe locked" in panel.lbl_preset_info.text()
+    assert "Adobe Stock + Dreamstime-ready" in panel.lbl_preset_info.text()
 
     # Mode change must not unlock the preset denoise policy.
     panel.combo_mode.setCurrentText("Silhouette")
@@ -115,6 +124,7 @@ def test_settings_panel_5x_preset_locks(qapp):
     assert settings["format"] == OUTPUT_PRESET_PNG_TO_PNG_5X
     assert settings["pass_models"] == PRESET_PNG_PASS_MODELS
     assert panel.chk_denoise.isChecked() is False
+    assert "PNG_Adobe locked" in panel.lbl_preset_info.text()
 
     # Back to custom restores manual control.
     presets.setCurrentIndex(0)

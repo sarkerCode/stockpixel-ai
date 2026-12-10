@@ -585,3 +585,22 @@ paths or appear to hang on typical line art. Fixed on 2026-11-22:
 - [x] Full suite: **92 tests passing** (12 new). Rebuilt the standalone EXE
   via `build.py` incl. `PIL.ImageCms`/`PIL.ImageOps` bundle check and
   `--test` smoke.
+
+---
+
+## 22. Separate Stock Export Dropdown (JPG_Adobe / PNG_Adobe)
+
+- [x] Moved the same-format 5x presets into a separate top dropdown,
+  **"Stock Export:"**, in `settings_panel.py` with user-facing names
+  `JPG_Adobe` and `PNG_Adobe` (internal preset constants unchanged, so
+  worker/exporter/preflight behavior is identical). The manual fast
+  workflow is unchanged and now labelled **"Manual (Fast Upscale)"** —
+  factor/format/denoise remain fully user-controlled there.
+- [x] Added a helper line under the dropdown (`lbl_preset_info`): manual
+  shows the fast/vectorizing hint; Adobe presets show the locked summary
+  ("Locked: 5x · JPG · q95 sRGB · hybrid denoise · Adobe Stock +
+  Dreamstime-ready" / PNG equivalent) in accent color.
+- [x] `main_window.py` start status now names the active preset
+  ("Starting JPG_Adobe 5x batch...") so the running mode is unambiguous.
+- [x] UI tests updated for the new item labels and info text. Full suite:
+  **92 tests passing**. EXE rebuilt via `build.py` + `--test` smoke.
