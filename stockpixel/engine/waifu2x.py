@@ -122,7 +122,8 @@ class Waifu2xUpscaler:
         self._blend_window_cache[key] = window_2d
         return window_2d
 
-    def _tile_starts(self, dim: int, tile: int, step: int) -> List[int]:
+    @staticmethod
+    def _tile_starts(dim: int, tile: int, step: int) -> List[int]:
         """Redistributed tile starts: last tile is full-size, no slivers."""
         if dim <= tile:
             return [0]

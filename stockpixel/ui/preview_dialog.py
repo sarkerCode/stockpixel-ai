@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Optional, Tuple
 from PIL import Image
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -78,6 +78,53 @@ class SyncScrollArea(QScrollArea):
             self._is_syncing = False
 
 
+
+class _PreviewLoadWorker(QThread):
+    """Loads proxy images and runs the quality check off the UI thread."""
+
+    loaded = Signal(dict)
+
+    def __init__(self, item: ImageItem, parent=None):
+        super().__init__(parent)
+        self._item = item
+
+    @staticmethod
+    def _proxy_qimage(path: Path, max_dim: int = 2048):
+        try:
+            with Image.open(path) as im:
+                size = im.size
+                work = im.convert("RGBA")
+            work.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            data = work.tobytes()
+            qimg = QImage(data, work.width, work.height, work.width * 4, QImage.Format_RGBA8888).copy()
+            del work
+            return qimg, size
+        except Exception as exc:
+            logger.error(f"Preview proxy load failed for {path}: {exc}")
+            return None, None
+
+    def run(self):
+        payload = {}
+        item = self._item
+        if item.path.exists():
+            qimg, size = self._proxy_qimage(item.path)
+            payload["orig_qimage"] = qimg
+            payload["orig_size"] = size
+        up_path = item.preferred_output_path
+        if up_path is not None:
+            qimg, size = self._proxy_qimage(up_path)
+            payload["up_qimage"] = qimg
+            payload["up_size"] = size
+            payload["up_name"] = up_path.name
+        target = up_path or item.path
+        report = None
+        if target is not None and Path(target).exists():
+            try:
+                report = MicrostockQualityChecker.analyze(Path(target))
+            except Exception as exc:
+                logger.error(f"Quality check failed in worker: {exc}")
+        payload["report"] = report
+        self.loaded.emit(payload)
 class PreviewDialog(QDialog):
     """Before/After visual comparison and microstock quality validation dialog."""
 
@@ -95,8 +142,7 @@ class PreviewDialog(QDialog):
         self.upscaled_pixmap: Optional[QPixmap] = None
 
         self._init_ui()
-        self._load_images()
-        self._run_quality_check()
+        self._start_async_load()
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -253,38 +299,46 @@ class PreviewDialog(QDialog):
         btn_box.addWidget(btn_close)
         main_layout.addLayout(btn_box)
 
-    def _load_images(self):
-        """Loads and prepares original and upscaled images for display."""
-        # 1. Original Image
-        try:
-            if self.item.path.exists():
-                self.original_pixmap = QPixmap(str(self.item.path))
-                self.lbl_title_orig.setText(
-                    f"Original: {self.original_pixmap.width()} × {self.original_pixmap.height()} px"
-                )
-        except Exception as e:
-            logger.error(f"Failed to load original pixmap: {e}")
+    def _start_async_load(self):
+        self.lbl_title_orig.setText("Loading preview...")
+        self._load_worker = _PreviewLoadWorker(self.item, self)
+        self._load_worker.loaded.connect(self._on_preview_loaded)
+        self._load_worker.start()
 
-        # 2. Upscaled Image
-        upscaled_path = self.item.preferred_output_path
-
-        if upscaled_path:
-            try:
-                self.upscaled_pixmap = QPixmap(str(upscaled_path))
-                self.lbl_title_upscaled.setText(
-                    f"Upscaled: {self.upscaled_pixmap.width()} × {self.upscaled_pixmap.height()} px ({upscaled_path.name})"
-                )
-                self.lbl_dimensions_info.setText(
-                    f"Original: {self.item.dimensions_str} ➔ Upscaled: {self.upscaled_pixmap.width()} × {self.upscaled_pixmap.height()}"
-                )
-            except Exception as e:
-                logger.error(f"Failed to load upscaled pixmap: {e}")
+    def _on_preview_loaded(self, payload):
+        orig_q = payload.get("orig_qimage")
+        if orig_q is not None:
+            self.original_pixmap = QPixmap.fromImage(orig_q)
+            w, h = payload.get("orig_size") or (self.original_pixmap.width(), self.original_pixmap.height())
+            self.lbl_title_orig.setText(f"Original: {w} \u00d7 {h} px")
+        up_q = payload.get("up_qimage")
+        if up_q is not None:
+            self.upscaled_pixmap = QPixmap.fromImage(up_q)
+            w, h = payload.get("up_size") or (self.upscaled_pixmap.width(), self.upscaled_pixmap.height())
+            up_name = payload.get("up_name", "")
+            self.lbl_title_upscaled.setText(f"Upscaled: {w} \u00d7 {h} px ({up_name})")
+            if payload.get("orig_size"):
+                ow, oh = payload["orig_size"]
+                self.lbl_dimensions_info.setText(f"Original: {ow} \u00d7 {oh} \u2192 Upscaled: {w} \u00d7 {h}")
         else:
             self.lbl_title_upscaled.setText("Upscaled (Not yet processed)")
             self.lbl_img_upscaled.setText("This image has not been upscaled yet.\nStart upscaling to view the enhanced result.")
             self.lbl_img_upscaled.setStyleSheet("color: #64748B; font-weight: 500;")
-
+        report = payload.get("report")
+        if report is not None:
+            self._apply_quality_report(report)
         self._render_zoom()
+        QTimer.singleShot(50, self._zoom_fit)
+
+    def closeEvent(self, event):
+        worker = getattr(self, "_load_worker", None)
+        if worker is not None and worker.isRunning():
+            if worker.wait(30000):
+                event.accept()
+            else:
+                event.ignore()
+            return
+        event.accept()
 
     def _render_zoom(self):
         """Scales and applies pixmaps according to current zoom factor."""
@@ -342,15 +396,7 @@ class PreviewDialog(QDialog):
             self.zoom_factor = round(fit_factor, 2)
             self._render_zoom()
 
-    def _run_quality_check(self):
-        """Analyzes the upscaled (or original) image with MicrostockQualityChecker."""
-        target_path = self.item.preferred_output_path or self.item.path
-
-        if not target_path.exists():
-            return
-
-        report: QualityReport = MicrostockQualityChecker.analyze(target_path)
-
+    def _apply_quality_report(self, report: QualityReport):
         # 1. Update Badge
         if report.overall_status == "PASS":
             self.lbl_quality_badge.setText("✅ PASSED")

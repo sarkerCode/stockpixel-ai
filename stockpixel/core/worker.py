@@ -41,6 +41,7 @@ class BatchWorker(QThread):
     # Signals
     item_started = Signal(int, str)  # row_index, filename
     tile_progress = Signal(int, int, str)  # current_tile, total_tiles, stage_msg
+    item_fraction = Signal(int, float)  # row_index, 0..1 fraction of this item
     item_completed = Signal(int, list)  # row_index, list of saved Path strings
     item_failed = Signal(int, str)  # row_index, error_message
     batch_progress = Signal(int, int, int, int)  # processed, total, completed, failed
@@ -206,6 +207,11 @@ class BatchWorker(QThread):
                         else:
                             stage = f"Tile {curr_tile}/{total_tiles}"
                         self.tile_progress.emit(curr_tile, total_tiles, stage)
+                        if total_tile_count > 0:
+                            before = pass1_tile_count if pass_idx > 1 else 0
+                            self.item_fraction.emit(
+                                row_idx, min(1.0, (before + curr_tile) / total_tile_count)
+                            )
 
                     # 3. AI Upscaling inference. Stock presets adapt the
                     # neural factor (5/4/2) so output fits <=70 MP / 10000px;
@@ -238,6 +244,21 @@ class BatchWorker(QThread):
                             f"{stock_plan.target_width}x{stock_plan.target_height} "
                             f"({stock_plan.megapixels:.1f} MP)"
                         )
+
+                    _step = self.tile_size - self.tile_overlap
+
+                    def _tile_count(w: int, h: int) -> int:
+                        return len(
+                            Waifu2xUpscaler._tile_starts(w, self.tile_size, _step)
+                        ) * len(Waifu2xUpscaler._tile_starts(h, self.tile_size, _step))
+
+                    pass1_tile_count = _tile_count(upscale_input.width, upscale_input.height)
+                    pass2_tile_count = (
+                        _tile_count(upscale_input.width * 2, upscale_input.height * 2)
+                        if effective_scale >= 4
+                        else 0
+                    )
+                    total_tile_count = pass1_tile_count + pass2_tile_count
 
                     upscaled = upscaler.upscale(
                         image=upscale_input,

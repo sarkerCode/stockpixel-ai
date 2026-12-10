@@ -1,5 +1,6 @@
 """Main application window for StockPixel AI."""
 
+import time
 from pathlib import Path
 from typing import List, Optional
 from PySide6.QtCore import Qt, QUrl
@@ -23,7 +24,7 @@ from stockpixel.ui.components.action_bar import ActionBarWidget
 from stockpixel.ui.components.header import HeaderWidget
 from stockpixel.ui.components.progress_section import ProgressSectionWidget
 from stockpixel.ui.components.queue_table import QueueTableWidget
-from stockpixel.ui.components.settings_panel import SettingsPanel
+from stockpixel.ui.components.settings_panel import SettingsPanel, default_qsettings
 from stockpixel.ui.background_dialog import BackgroundDialog
 from stockpixel.ui.preview_dialog import PreviewDialog
 from stockpixel.utils.logger import logger
@@ -40,10 +41,20 @@ class MainWindow(QMainWindow):
 
         self.queue_manager = QueueManager()
         self.worker: Optional[BatchWorker] = None
+        self._batch_total_weight = 0.0
+        self._batch_completed_weight = 0.0
+        self._batch_start_time = 0.0
+        self._last_tile_stage = ""
 
         self._init_ui()
         self._connect_signals()
         self._update_ui_state()
+        try:
+            _geo = default_qsettings().value("geometry")
+            if _geo:
+                self.restoreGeometry(_geo)
+        except Exception:
+            pass
 
         logger.info("MainWindow initialized and signals connected.")
 
@@ -86,6 +97,7 @@ class MainWindow(QMainWindow):
         self.action_bar.remove_bg_clicked.connect(self._on_remove_bg_clicked)
         self.action_bar.start_clicked.connect(self._on_start_upscaling)
         self.action_bar.stop_clicked.connect(self._on_stop_upscaling)
+        self.action_bar.retry_failed_clicked.connect(self._on_retry_failed)
 
         # Queue Table Signals
         self.queue_table.files_dropped.connect(self._on_files_dropped)
@@ -219,6 +231,7 @@ class MainWindow(QMainWindow):
         self.action_bar.btn_remove.setEnabled(has_items)
         self.action_bar.btn_preview.setEnabled(has_items)
         self.action_bar.btn_remove_bg.setEnabled(has_items)
+        self.action_bar.btn_retry_failed.setEnabled(has_items)
 
         if has_items:
             self.progress_section.update_status(f"{total_items} image(s) ready in queue.")
@@ -272,6 +285,26 @@ class MainWindow(QMainWindow):
             if target_path.exists():
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(target_path.parent)))
 
+    def _on_retry_failed(self):
+        """Resets only failed/cancelled items and starts them again."""
+        failed = [
+            item
+            for item in self.queue_manager.items
+            if item.status in (ItemStatus.FAILED, ItemStatus.CANCELLED)
+        ]
+        if not failed:
+            QMessageBox.information(
+                self, "Retry Failed", "No failed or cancelled items to retry."
+            )
+            return
+        for item in failed:
+            item.status = ItemStatus.PENDING
+            item.error_message = ""
+            item.output_paths = []
+            item.output_warnings = []
+        self._refresh_queue_table()
+        self._on_start_upscaling()
+
     def _on_start_upscaling(self):
         """Initiates background batch upscaling on pending queue items."""
         pending_items = self.queue_manager.get_pending_items()
@@ -310,8 +343,10 @@ class MainWindow(QMainWindow):
             )
             return
 
-        # Same-format 5x presets: pre-flight dialog before spending CPU time.
+        # Pre-flight: one combined dialog for stock presets; manual mode
+        # only gets a non-modal size note (fast vectorize workflow unchanged).
         allow_below_min_mp = False
+        manual_large_note = False
         if settings.get("preset"):
             eligible, issues = evaluate_preflight(
                 pending_items, settings["scale"], settings["format"]
@@ -320,48 +355,35 @@ class MainWindow(QMainWindow):
             warnings = [i for i in issues if i.kind == "warning"]
             infos = [i for i in issues if i.kind == "info"]
 
-            if infos and not hard and not warnings:
-                details = "\n".join(
-                    f"• {issue.item.filename}: {issue.reason}" for issue in infos
-                )
-                QMessageBox.information(
-                    self,
-                    "Output Size Adjusted",
-                    f"Large inputs are capped to the stock limits:\n\n{details}",
-                )
-
-            if hard:
-                details = "\n".join(
-                    f"• {issue.item.filename}: {issue.reason}" for issue in hard
-                )
+            if issues:
+                sections = []
+                if hard:
+                    body = "\n".join(f"- {i.item.filename}: {i.reason}" for i in hard)
+                    sections.append(f"Will be skipped:\n{body}")
                 if infos:
-                    info_details = "\n".join(
-                        f"• {issue.item.filename}: {issue.reason}" for issue in infos
-                    )
-                    details += f"\n\nOutput size adjusted:\n{info_details}"
-                QMessageBox.warning(
-                    self,
-                    "Files Will Be Skipped",
-                    f"These files cannot use this preset and will be skipped:\n\n{details}",
-                )
-
-            if warnings:
-                details = "\n".join(
-                    f"• {issue.item.filename}: {issue.reason}" for issue in warnings
-                )
-                if infos:
-                    info_details = "\n".join(
-                        f"• {issue.item.filename}: {issue.reason}" for issue in infos
-                    )
-                    details += f"\n\nOutput size adjusted:\n{info_details}"
-                reply = QMessageBox.question(
-                    self,
-                    "Below Minimum Resolution",
-                    f"{details}\n\nProcess these below-minimum images anyway?",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.No,
-                )
-                allow_below_min_mp = reply == QMessageBox.Yes
+                    body = "\n".join(f"- {i.item.filename}: {i.reason}" for i in infos)
+                    sections.append(f"Output size adjusted:\n{body}")
+                if warnings:
+                    body = "\n".join(f"- {i.item.filename}: {i.reason}" for i in warnings)
+                    sections.append(f"Below minimum resolution:\n{body}")
+                text = "\n\n".join(sections)
+                if warnings:
+                    box = QMessageBox(self)
+                    box.setIcon(QMessageBox.Question)
+                    box.setWindowTitle("Pre-flight Check")
+                    box.setText(text + "\n\nProcess below-minimum images anyway?")
+                    btn_yes = box.addButton("Include and Start", QMessageBox.YesRole)
+                    btn_no = box.addButton("Start without them", QMessageBox.NoRole)
+                    btn_cancel = box.addButton("Cancel", QMessageBox.RejectRole)
+                    box.exec()
+                    clicked = box.clickedButton()
+                    if clicked is btn_cancel:
+                        return
+                    allow_below_min_mp = clicked is btn_yes
+                elif hard:
+                    QMessageBox.warning(self, "Pre-flight Check", text)
+                else:
+                    QMessageBox.information(self, "Pre-flight Check", text)
 
             excluded = hard + ([] if allow_below_min_mp else warnings)
             if excluded:
@@ -382,6 +404,19 @@ class MainWindow(QMainWindow):
                 )
                 return
             pending_items = eligible
+        else:
+            _scale = int(settings.get("scale") or 2)
+            manual_large_note = any(
+                item.width * _scale * item.height * _scale > 70_000_000
+                for _, item in pending_items
+            )
+
+        self._batch_total_weight = float(
+            sum(item.width * item.height for _, item in pending_items)
+        )
+        self._batch_completed_weight = 0.0
+        self._batch_start_time = time.time()
+        self._last_tile_stage = ""
 
         self.action_bar.set_processing_state(True)
         self.settings_panel.set_enabled(False)
@@ -393,6 +428,10 @@ class MainWindow(QMainWindow):
                 "JPG_Adobe" if "JPG" in str(preset).upper() else "PNG_Adobe"
             )
             self.progress_section.update_status(f"Starting {preset_label} batch...")
+        elif manual_large_note:
+            self.progress_section.update_status(
+                "Starting AI upscaling... (manual mode: output exceeds 70 MP stock ceiling)"
+            )
         else:
             self.progress_section.update_status("Starting AI upscaling...")
 
@@ -413,6 +452,7 @@ class MainWindow(QMainWindow):
         self.worker.item_started.connect(self._on_item_started)
         self.worker.tile_progress.connect(self._on_tile_progress)
         self.worker.item_completed.connect(self._on_item_completed)
+        self.worker.item_fraction.connect(self._on_item_fraction)
         self.worker.item_failed.connect(self._on_item_failed)
         self.worker.batch_progress.connect(self._on_batch_progress)
         self.worker.cancelled.connect(self._on_batch_cancelled)
@@ -432,27 +472,57 @@ class MainWindow(QMainWindow):
         self.progress_section.update_status("Processing...", filename)
 
     def _on_tile_progress(self, curr: int, total: int, stage_msg: str):
+        self._last_tile_stage = stage_msg
         self.progress_section.update_status(stage_msg)
+
+    def _on_item_fraction(self, row_idx: int, fraction: float):
+        """Tile-weighted overall progress bar + ETA."""
+        if self._batch_total_weight <= 0:
+            return
+        current_weight = 0.0
+        if 0 <= row_idx < len(self.queue_manager):
+            item = self.queue_manager.items[row_idx]
+            current_weight = float(item.width * item.height)
+        overall = (
+            self._batch_completed_weight + fraction * current_weight
+        ) / self._batch_total_weight
+        overall = max(0.0, min(1.0, overall))
+        self.progress_section.set_progress(int(overall * 100))
+        if overall > 0.01 and self._batch_start_time:
+            elapsed = time.time() - self._batch_start_time
+            eta = elapsed * (1.0 - overall) / overall
+            stage = self._last_tile_stage or "Processing..."
+            self.progress_section.update_status(
+                f"{stage} - {int(overall * 100)}% - ETA {int(eta // 60)}:{int(eta % 60):02d}"
+            )
 
     def _on_item_completed(self, row_idx: int, output_paths: list):
         warning = ""
         if 0 <= row_idx < len(self.queue_manager):
             item = self.queue_manager.items[row_idx]
             warning = "\n".join(getattr(item, "output_warnings", []) or [])
+            self._batch_completed_weight += float(item.width * item.height)
         self.queue_table.update_row_status(row_idx, "Completed", warning=warning)
 
     def _on_item_failed(self, row_idx: int, error_msg: str):
+        if 0 <= row_idx < len(self.queue_manager):
+            item = self.queue_manager.items[row_idx]
+            self._batch_completed_weight += float(item.width * item.height)
         self.queue_table.update_row_status(row_idx, "Failed", error_msg)
 
     def _on_batch_progress(self, processed: int, total: int, completed: int, failed: int):
-        percent = int((processed / total) * 100) if total > 0 else 0
-        self.progress_section.set_progress(percent)
+        if self._batch_total_weight <= 0:
+            percent = int((processed / total) * 100) if total > 0 else 0
+            self.progress_section.set_progress(percent)
         self.progress_section.update_counts(completed, failed, total)
 
     def _on_batch_cancelled(self):
         self.progress_section.update_status("Batch processing cancelled by user.")
 
     def _on_batch_finished(self, total: int, completed: int, failed: int):
+        self._batch_total_weight = 0.0
+        self._batch_completed_weight = 0.0
+        self._batch_start_time = 0.0
         self.action_bar.set_processing_state(False)
         self.settings_panel.set_enabled(True)
         self._update_ui_state()
@@ -468,6 +538,12 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         """Ensures background thread is safely stopped before window destruction."""
+        try:
+            _qs = default_qsettings()
+            _qs.setValue("geometry", self.saveGeometry())
+            _qs.sync()
+        except Exception:
+            pass
         if hasattr(self, "worker") and self.worker and self.worker.isRunning():
             reply = QMessageBox.question(
                 self,

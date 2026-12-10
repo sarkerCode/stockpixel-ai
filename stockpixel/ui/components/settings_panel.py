@@ -1,8 +1,9 @@
 """Settings panel component for upscale factor, output format, and target folder."""
 
+import os
 from pathlib import Path
 from typing import Optional
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSettings, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -37,6 +38,12 @@ from stockpixel.config import (
     PROCESSING_MODES,
     UPSCALE_FACTORS,
 )
+
+
+def default_qsettings() -> QSettings:
+    """Shared QSettings handle (org overridable for test isolation)."""
+    org = os.environ.get("STOCKPIXEL_SETTINGS_ORG", "sarkerCode")
+    return QSettings(org, "StockPixelAI")
 
 
 class SettingsPanel(QFrame):
@@ -187,6 +194,8 @@ class SettingsPanel(QFrame):
         # connected after setCurrentText, so it does not fire during setup).
         self._on_mode_changed(self.combo_mode.currentText())
         self._update_preset_info()
+        self._restore_settings()
+        self._connect_persistence()
 
     def _on_same_folder_toggled(self, checked: bool):
         """Toggles between saving in source image directory vs custom folder."""
@@ -219,6 +228,93 @@ class SettingsPanel(QFrame):
             self._custom_output_dir = Path(selected_dir)
             self.edit_output_dir.setText(selected_dir)
             self.output_dir_changed.emit(selected_dir)
+
+    def _save_settings(self):
+        try:
+            qs = default_qsettings()
+            qs.setValue("mode", self.combo_mode.currentText())
+            qs.setValue("factor", self.combo_factor.currentData())
+            qs.setValue("format", self.combo_format.currentText())
+            qs.setValue("preset", self._preset or "")
+            qs.setValue("denoise", self.chk_denoise.isChecked())
+            qs.setValue("clean_bg", self.chk_clean_bg.isChecked())
+            qs.setValue("same_folder", self.chk_same_folder.isChecked())
+            qs.setValue("custom_dir", str(self._custom_output_dir))
+            qs.sync()
+        except Exception:
+            pass
+
+    def _connect_persistence(self):
+        save = lambda *_: self._save_settings()
+        self.combo_mode.currentTextChanged.connect(save)
+        self.combo_preset.currentIndexChanged.connect(save)
+        self.combo_factor.currentIndexChanged.connect(save)
+        self.combo_format.currentTextChanged.connect(save)
+        self.chk_denoise.toggled.connect(save)
+        self.chk_clean_bg.toggled.connect(save)
+        self.chk_same_folder.toggled.connect(save)
+        self.edit_output_dir.editingFinished.connect(save)
+
+    def _restore_settings(self):
+        try:
+            qs = default_qsettings()
+        except Exception:
+            return
+        if not qs.contains("mode"):
+            return
+
+        def _as_bool(value, default=False):
+            if isinstance(value, bool):
+                return value
+            if value is None:
+                return default
+            return str(value).lower() in ("true", "1", "yes")
+
+        widgets = [
+            self.combo_mode, self.combo_factor, self.combo_format,
+            self.combo_preset, self.chk_denoise, self.chk_clean_bg,
+            self.chk_same_folder,
+        ]
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            mode_idx = self.combo_mode.findText(str(qs.value("mode", "") or ""))
+            if mode_idx >= 0:
+                self.combo_mode.setCurrentIndex(mode_idx)
+            try:
+                factor_idx = self.combo_factor.findData(int(qs.value("factor")))
+            except Exception:
+                factor_idx = -1
+            if factor_idx >= 0:
+                self.combo_factor.setCurrentIndex(factor_idx)
+            fmt_idx = self.combo_format.findText(str(qs.value("format", "") or ""))
+            if fmt_idx >= 0:
+                self.combo_format.setCurrentIndex(fmt_idx)
+            preset_val = str(qs.value("preset", "") or "")
+            preset_idx = self.combo_preset.findData(preset_val if preset_val else None)
+            if preset_idx >= 0:
+                self.combo_preset.setCurrentIndex(preset_idx)
+            self._preset = self.combo_preset.currentData()
+            if self._preset is None:
+                self.chk_denoise.setChecked(
+                    _as_bool(qs.value("denoise"), self.chk_denoise.isChecked())
+                )
+            self.chk_clean_bg.setChecked(
+                _as_bool(qs.value("clean_bg"), self.chk_clean_bg.isChecked())
+            )
+            same_folder = _as_bool(qs.value("same_folder"), True)
+            self.chk_same_folder.setChecked(same_folder)
+            custom_dir = str(qs.value("custom_dir", "") or "")
+            if custom_dir:
+                self._custom_output_dir = Path(custom_dir)
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
+        self._on_same_folder_toggled(self.chk_same_folder.isChecked())
+        if self._preset is not None:
+            self._on_preset_changed(self.combo_preset.currentIndex())
+        else:
+            self._update_preset_info()
 
     def _update_preset_info(self):
         """Updates the helper line under the Stock Export dropdown."""

@@ -16,6 +16,7 @@ class ActionBarWidget(QWidget):
     remove_bg_clicked = Signal()
     start_clicked = Signal()
     stop_clicked = Signal()
+    retry_failed_clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -82,6 +83,11 @@ class ActionBarWidget(QWidget):
         self.btn_remove_bg.clicked.connect(self.remove_bg_clicked.emit)
         tools_row.addWidget(self.btn_remove_bg)
 
+        self.btn_retry_failed = QPushButton("Retry Failed", self)
+        self.btn_retry_failed.setToolTip("Re-run only failed or cancelled queue items.")
+        self.btn_retry_failed.clicked.connect(self.retry_failed_clicked.emit)
+        tools_row.addWidget(self.btn_retry_failed)
+
         tools_row.addStretch()
 
         root.addLayout(queue_row)
@@ -95,6 +101,7 @@ class ActionBarWidget(QWidget):
         self.btn_clear.setEnabled(not is_processing)
         self.btn_preview.setEnabled(not is_processing)
         self.btn_remove_bg.setEnabled(not is_processing)
+        self.btn_retry_failed.setEnabled(not is_processing)
         self.btn_start.setEnabled(not is_processing)
         self.btn_stop.setEnabled(is_processing)
 

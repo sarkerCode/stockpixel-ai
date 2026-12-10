@@ -36,9 +36,12 @@ def test_image_item_with_output(tmp_path: Path) -> ImageItem:
     return item
 
 
-def test_preview_dialog_initialization(qapp, test_image_item_with_output: ImageItem):
+def test_preview_dialog_initialization(qtbot, test_image_item_with_output: ImageItem):
     """Verifies PreviewDialog loads original and upscaled images and initializes tabs."""
     dialog = PreviewDialog(test_image_item_with_output)
+    qtbot.waitUntil(lambda: dialog.table_checks.rowCount() > 0, timeout=10000)
+    assert dialog._load_worker.wait(5000)
+
 
     assert dialog.tabs.count() == 2
     assert "Comparison" in dialog.tabs.tabText(0)
@@ -52,9 +55,12 @@ def test_preview_dialog_initialization(qapp, test_image_item_with_output: ImageI
     assert dialog.table_checks.rowCount() > 0
 
 
-def test_preview_dialog_zoom_controls(qapp, test_image_item_with_output: ImageItem):
+def test_preview_dialog_zoom_controls(qtbot, test_image_item_with_output: ImageItem):
     """Verifies zoom in, zoom out, actual size, and fit to window operations."""
     dialog = PreviewDialog(test_image_item_with_output)
+    qtbot.waitUntil(lambda: dialog.table_checks.rowCount() > 0, timeout=10000)
+    assert dialog._load_worker.wait(5000)
+
     initial_zoom = dialog.zoom_factor
 
     # Zoom in

@@ -248,3 +248,34 @@ def test_main_window_auto_select_row_and_actions(qapp, temp_image_files):
     assert window.queue_table.currentRow() == 0
     assert window.settings_panel._last_source_folder == temp_image_files[0].parent
 
+def test_settings_persistence_roundtrip(qapp):
+    """Manual toggle after mode change survives a new panel (QSettings)."""
+    panel = SettingsPanel()
+    panel.combo_mode.setCurrentText("Silhouette")
+    panel.combo_factor.setCurrentIndex(panel.combo_factor.findData(4))
+    panel.chk_denoise.setChecked(False)
+    panel.chk_clean_bg.setChecked(False)
+
+    restored = SettingsPanel()
+    assert restored.combo_mode.currentText() == "Silhouette"
+    assert restored.combo_factor.currentData() == 4
+    assert restored.chk_denoise.isChecked() is False
+    assert restored.chk_clean_bg.isChecked() is False
+
+
+def test_retry_failed_button_and_weighted_progress(qapp, tmp_path):
+    """Retry button exists; tile-weighted progress drives the bar."""
+    import time as _time
+
+    window = MainWindow()
+    assert hasattr(window.action_bar, "btn_retry_failed")
+
+    img_path = tmp_path / "w.png"
+    Image.new("RGB", (100, 100), (255, 255, 255)).save(img_path)
+    assert window.queue_manager.add_file(img_path)[0]
+
+    window._batch_total_weight = 20000.0
+    window._batch_completed_weight = 0.0
+    window._batch_start_time = _time.time()
+    window._on_item_fraction(0, 0.5)
+    assert window.progress_section.progress_bar.value() == 25
