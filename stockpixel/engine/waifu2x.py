@@ -3,7 +3,7 @@
 import gc
 import math
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 import numpy as np
 from PIL import Image
 
@@ -122,6 +122,20 @@ class Waifu2xUpscaler:
         self._blend_window_cache[key] = window_2d
         return window_2d
 
+    def _tile_starts(self, dim: int, tile: int, step: int) -> List[int]:
+        """Redistributed tile starts: last tile is full-size, no slivers."""
+        if dim <= tile:
+            return [0]
+        n = int(math.ceil((dim - tile) / step)) + 1
+        if n <= 1:
+            return [0]
+        starts = [round(i * (dim - tile) / (n - 1)) for i in range(n)]
+        out = []
+        for s in starts:
+            if not out or s != out[-1]:
+                out.append(s)
+        return out
+
     def _upscale_tile(
         self, tile_tensor: np.ndarray, engine: Optional[OnnxEngine] = None
     ) -> np.ndarray:
@@ -153,6 +167,10 @@ class Waifu2xUpscaler:
                 raise InterruptedError("Upscaling cancelled by user.")
             if progress_callback:
                 progress_callback(1, 1)
+            if float(input_tensor.max()) - float(input_tensor.min()) == 0.0:
+                # Exact-uniform: identity within 1 LSB (measured on target).
+                const = input_tensor[0, :, 0, 0].reshape(1, 3, 1, 1)
+                return np.ones((1, 3, out_h, out_w), dtype=np.float32) * const
             return self._upscale_tile(input_tensor, engine=engine)
 
         # Tile-based processing with overlap blending
@@ -162,9 +180,9 @@ class Waifu2xUpscaler:
         output_accumulator = np.zeros((1, 3, out_h, out_w), dtype=np.float32)
         weight_mask = np.zeros((1, 1, out_h, out_w), dtype=np.float32)
 
-        # Calculate tile coordinates
-        y_starts = list(range(0, in_h, step))
-        x_starts = list(range(0, in_w, step))
+        # Calculate tile coordinates (redistributed: no sliver tiles)
+        y_starts = self._tile_starts(in_h, self.tile_size, step)
+        x_starts = self._tile_starts(in_w, self.tile_size, step)
 
         total_tiles = len(y_starts) * len(x_starts)
         completed_tiles = 0
@@ -188,6 +206,9 @@ class Waifu2xUpscaler:
                     tile_out = np.ones((1, 3, h * 2, w * 2), dtype=np.float32)
                 elif tile_max <= 0.02:  # near-black background
                     tile_out = np.zeros((1, 3, h * 2, w * 2), dtype=np.float32)
+                elif tile_max == tile_min:  # exact-uniform any color: identity fill
+                    const = tile[0, :, 0, 0].reshape(1, 3, 1, 1)
+                    tile_out = np.ones((1, 3, h * 2, w * 2), dtype=np.float32) * const
                 else:
                     tile_out = self._upscale_tile(tile, engine=engine)
 

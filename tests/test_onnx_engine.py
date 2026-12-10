@@ -330,3 +330,39 @@ def test_waifu2x_banded_pass_matches_full_pass(line_art_image):
     assert float(diff.mean()) < 3.0
     row_mean = diff.mean(axis=(1, 2))
     assert float(row_mean.max()) < 15.0
+
+def test_tile_starts_redistributed():
+    """Tile starts are redistributed so no sliver tiles remain."""
+    upscaler = Waifu2xUpscaler(model_name="scale2x", tile_size=256, tile_overlap=8)
+    assert upscaler._tile_starts(500, 256, 248) == [0, 244]
+    assert upscaler._tile_starts(1000, 256, 248) == [0, 248, 496, 744]
+    assert upscaler._tile_starts(757, 256, 248) == [0, 167, 334, 501]
+    assert upscaler._tile_starts(200, 256, 248) == [0]
+    upscaler.close()
+
+
+def test_exact_uniform_tile_identity_fill():
+    """Exact-uniform input stays within 1 LSB without model inference."""
+    img = Image.new("RGB", (40, 40), (200, 100, 50))
+    upscaler = Waifu2xUpscaler(model_name="scale2x", tile_size=128)
+    out = np.asarray(upscaler.upscale(img, scale_factor=2)).astype(int)
+    upscaler.close()
+    assert np.max(np.abs(out - np.array([200, 100, 50]))) <= 1
+
+
+def test_redistributed_tiling_matches_single_tile():
+    """Redistributed tiling closely matches single-inference output."""
+    img = Image.new("RGB", (150, 110), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    for i in range(6):
+        draw.ellipse([10 + i * 22, 15 + i * 12, 30 + i * 22, 40 + i * 12], outline=(0, 0, 0), width=2)
+        draw.line([(0, i * 18), (150, i * 18 + 40)], fill=(180, 30, 30), width=2)
+    single = Waifu2xUpscaler(model_name="scale2x", tile_size=512)
+    expected = single.upscale(img, scale_factor=2)
+    single.close()
+    tiled = Waifu2xUpscaler(model_name="scale2x", tile_size=64, tile_overlap=8)
+    result = tiled.upscale(img, scale_factor=2)
+    tiled.close()
+    assert result.size == expected.size
+    diff = np.abs(np.asarray(result, dtype=np.int16) - np.asarray(expected, dtype=np.int16))
+    assert float(diff.mean()) < 5.0
