@@ -1,15 +1,13 @@
 """Lightweight Before/After Comparison and Microstock Quality Report Dialog."""
 
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional
 from PIL import Image
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
-    QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -24,14 +22,10 @@ from PySide6.QtWidgets import (
 )
 
 from stockpixel.config import (
-    COLOR_BACKGROUND,
     COLOR_BORDER,
     COLOR_ERROR,
     COLOR_PRIMARY,
     COLOR_SUCCESS,
-    COLOR_SURFACE,
-    COLOR_TEXT_PRIMARY,
-    COLOR_TEXT_SECONDARY,
     COLOR_WARNING,
 )
 from stockpixel.core.quality_checker import MicrostockQualityChecker, QualityReport

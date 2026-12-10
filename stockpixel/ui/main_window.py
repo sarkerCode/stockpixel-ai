@@ -7,7 +7,6 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFileDialog,
-    QHeaderView,
     QMainWindow,
     QMessageBox,
     QTableWidgetItem,
@@ -16,7 +15,6 @@ from PySide6.QtWidgets import (
 )
 
 from stockpixel.config import APP_NAME
-from stockpixel.core.batch_processor import BatchConfig
 from stockpixel.core.preflight import evaluate_preflight
 from stockpixel.core.queue_manager import ImageItem, ItemStatus, QueueManager
 from stockpixel.core.worker import BatchWorker

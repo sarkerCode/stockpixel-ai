@@ -1,18 +1,14 @@
 """Image queue table displaying files, original dimensions, sizes, and processing status."""
 
 from pathlib import Path
-from typing import List
 from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QAction, QColor
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
-    QLabel,
     QMenu,
     QTableWidget,
     QTableWidgetItem,
-    QVBoxLayout,
-    QWidget,
 )
 
 from stockpixel.config import COLOR_ERROR, COLOR_PRIMARY, COLOR_SUCCESS, COLOR_TEXT_SECONDARY

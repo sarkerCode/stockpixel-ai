@@ -23,8 +23,29 @@ def _qsettings_sandbox(qapp, tmp_path, monkeypatch):
     """Isolates QSettings persistence per test (fresh temp registry path)."""
     from PySide6.QtCore import QSettings
 
-    monkeypatch.setenv("STOCKPIXEL_SETTINGS_ORG", "StockPixelTest")
-    base = str(tmp_path / "qsettings")
-    QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, base)
-    QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, base)
+    import uuid
+
+    org = "StockPixelTest" + uuid.uuid4().hex[:8]
+    monkeypatch.setenv("STOCKPIXEL_SETTINGS_ORG", org)
     yield
+    QSettings(org, "StockPixelAI").clear()
+
+SLOW_TESTS = {
+    "test_waifu2x_2x_upscale",
+    "test_waifu2x_tiled_upscale",
+    "test_waifu2x_4x_upscale",
+    "test_waifu2x_5x_upscale",
+    "test_waifu2x_dual_pass_models",
+    "test_waifu2x_banded_pass_matches_full_pass",
+    "test_waifu2x_5x_alpha_and_no_dark_halo",
+    "test_batch_worker_sequential_execution",
+    "test_batch_worker_error_recovery",
+    "test_batch_worker_png_adobe_preset",
+    "test_batch_worker_oversize_png_warning",
+}
+
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        if item.name in SLOW_TESTS:
+            item.add_marker(pytest.mark.slow)

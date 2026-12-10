@@ -8,7 +8,7 @@ thread (authoritative re-check before any inference work starts).
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 from stockpixel.config import (
     MICROSTOCK_MIN_MEGAPIXELS,

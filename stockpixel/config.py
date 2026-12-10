@@ -8,7 +8,7 @@ from pathlib import Path
 # Application Metadata
 APP_NAME = "StockPixel AI"
 APP_SUBTITLE = "Offline AI Image Upscaler"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 # Base Paths (Frozen PyInstaller bundle vs Dev Environment)
 if getattr(sys, "frozen", False):

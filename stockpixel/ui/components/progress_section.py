@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from stockpixel.config import COLOR_ERROR, COLOR_SUCCESS, COLOR_TEXT_SECONDARY
+from stockpixel.config import COLOR_ERROR, COLOR_SUCCESS
 
 
 class ProgressSectionWidget(QFrame):

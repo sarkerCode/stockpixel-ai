@@ -6,7 +6,10 @@ from pathlib import Path
 
 block_cipher = None
 
-ROOT_DIR = Path.cwd()
+try:
+    ROOT_DIR = Path(SPECPATH)
+except NameError:
+    ROOT_DIR = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
 MODELS_DIR = ROOT_DIR / "stockpixel" / "engine" / "models"
 ASSETS_DIR = ROOT_DIR / "assets"
 
@@ -71,7 +74,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -79,6 +82,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(ASSETS_DIR / "icon.ico"),
+    version=str(ROOT_DIR / "version_info.txt"),
 )
 
 coll = COLLECT(
@@ -87,7 +91,7 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name="StockPixel-AI",
 )

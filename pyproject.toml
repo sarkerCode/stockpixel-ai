@@ -1,0 +1,7 @@
+[tool.pytest.ini_options]
+markers = [
+    "slow: integration/heavy inference tests (deselect with -m 'not slow')",
+]
+
+[tool.ruff]
+line-length = 100

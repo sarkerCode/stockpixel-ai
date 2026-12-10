@@ -2,7 +2,6 @@
 
 from pathlib import Path
 from typing import List, Optional
-import numpy as np
 from PIL import Image
 
 from stockpixel.config import (

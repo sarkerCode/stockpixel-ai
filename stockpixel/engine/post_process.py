@@ -4,16 +4,12 @@ Tailored for Microstock Contributors (Adobe Stock, Shutterstock, Freepik) prepar
 raster artwork for Adobe Illustrator Image Trace and vector EPS generation.
 """
 
-from typing import Tuple
 import numpy as np
 from PIL import Image
 
 from stockpixel.config import (
     DEFAULT_BG_CLEANUP_THRESHOLD,
     DEFAULT_DARK_STROKE_THRESHOLD,
-    MODE_ILLUSTRATION,
-    MODE_LINE_ART,
-    MODE_SILHOUETTE,
 )
 from stockpixel.utils.logger import logger
 

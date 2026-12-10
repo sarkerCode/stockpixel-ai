@@ -1,8 +1,7 @@
 """ONNX Runtime CPU inference session wrapper."""
 
-import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Optional
 import numpy as np
 import onnxruntime as ort
 

@@ -3,7 +3,7 @@
 import gc
 import math
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional
 import numpy as np
 from PIL import Image
 
@@ -14,7 +14,6 @@ from stockpixel.config import (
     NUM_THREADS,
 )
 from stockpixel.engine.image_utils import (
-    load_image,
     nchw_tensor_to_pil,
     pil_to_nchw_tensor,
 )

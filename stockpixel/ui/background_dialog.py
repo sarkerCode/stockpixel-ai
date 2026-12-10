@@ -27,8 +27,6 @@ from stockpixel.config import (
     BACKGROUND_MODES,
     BG_MODE_PURE_WHITE,
     BG_MODE_SMART,
-    COLOR_BORDER,
-    COLOR_ERROR,
     COLOR_TEXT_SECONDARY,
     DEFAULT_BG_MODE,
     bg_output_dir,
