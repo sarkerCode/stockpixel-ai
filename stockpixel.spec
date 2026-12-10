@@ -19,7 +19,6 @@ datas = [
 # Hidden imports that dynamic loaders or plugins might miss
 hiddenimports = [
     "onnxruntime",
-    "potrace",
     "PIL",
     "PIL.Image",
     "PIL.ImageDraw",
@@ -31,8 +30,6 @@ hiddenimports = [
     "PySide6.QtCore",
     "PySide6.QtGui",
     "PySide6.QtWidgets",
-    "PySide6.QtSvg",
-    "PySide6.QtSvgWidgets",
 ]
 
 # Excluded heavy packages not needed by StockPixel AI

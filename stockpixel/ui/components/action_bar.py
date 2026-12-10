@@ -13,8 +13,6 @@ class ActionBarWidget(QWidget):
     remove_selected_clicked = Signal()
     clear_queue_clicked = Signal()
     preview_clicked = Signal()
-    vectorize_clicked = Signal()
-    color_vectorize_clicked = Signal()
     remove_bg_clicked = Signal()
     start_clicked = Signal()
     stop_clicked = Signal()
