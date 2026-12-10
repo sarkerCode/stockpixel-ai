@@ -630,3 +630,16 @@ Stock, Dreamstime, Shutterstock and Freepik (JPG) as far as size limits go:
   suspends on noisy images.
 - [x] Manual (fast) mode is unchanged. Full suite: **97 tests passing**.
   EXE rebuilt via `build.py` + `--test` smoke.
+
+---
+
+## 24. Performance and Quality Workflow (11-step)
+
+Baseline (Step 1, scripts/bench.py --tier smoke, target i5-3210M):
+session load approx 0.09 s/model; uniform-color model deviation max 0.59/255
+(scale2x) and 0.91/255 (noise1) - exact-uniform tile identity fill stays
+within 1 LSB after uint8 rounding; warm single-tile inference 2.5 s at
+tile 256 (peak arena approx 0.5 GB) vs 6.6 s at tile 384 (peak approx 1.64 GB);
+sliver tiles confirmed at common sizes (500px last tile 4px, 1000px
+last tile 8px at tile 256). Session-load is far below the 0.5 s/batch gate,
+so no cross-batch engine cache will be added (Step 9 gate).
