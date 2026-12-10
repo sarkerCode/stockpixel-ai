@@ -24,7 +24,7 @@ from stockpixel.config import (
 )
 from stockpixel.core.exporter import ImageExporter
 from stockpixel.core.preflight import evaluate_preflight, plan_stock_output
-from stockpixel.core.queue_manager import ImageItem
+from stockpixel.core.queue_manager import ImageItem, ItemStatus
 from stockpixel.engine.image_utils import load_image
 from stockpixel.engine.post_process import apply_mode_post_processing
 from stockpixel.engine.waifu2x import Waifu2xUpscaler
@@ -157,7 +157,7 @@ class BatchWorker(QThread):
             except Exception as e:
                 logger.error(f"Failed to load AI model '{self.model_name}': {e}")
                 for row_idx, item in self.items:
-                    item.status = "Failed"
+                    item.status = ItemStatus.FAILED
                     item.error_message = f"Model load error: {e}"
                     failed_count += 1
                     processed_count += 1
@@ -174,7 +174,7 @@ class BatchWorker(QThread):
                     break
 
                 self.item_started.emit(row_idx, item.filename)
-                item.status = "Processing..."
+                item.status = ItemStatus.PROCESSING
                 img: Optional[Image.Image] = None
                 upscaled: Optional[Image.Image] = None
 
@@ -254,7 +254,7 @@ class BatchWorker(QThread):
 
                     # Check for cancellation before post-processing / exporting
                     if self.is_cancelled():
-                        item.status = "Cancelled"
+                        item.status = ItemStatus.CANCELLED
                         break
 
                     # 4. Mode-specific optimization (Silhouette, Line Art, Illustration)
@@ -281,7 +281,7 @@ class BatchWorker(QThread):
                         metadata=metadata,
                     )
 
-                    item.status = "Completed"
+                    item.status = ItemStatus.COMPLETED
                     item.output_paths = saved_paths
                     item.error_message = ""
                     item.output_warnings = [
@@ -296,12 +296,12 @@ class BatchWorker(QThread):
                     logger.info(f"Item completed ({row_idx}): {item.filename}")
 
                 except InterruptedError:
-                    item.status = "Cancelled"
+                    item.status = ItemStatus.CANCELLED
                     logger.info(f"Inference interrupted for {item.filename}")
                     break
 
                 except Exception as e:
-                    item.status = "Failed"
+                    item.status = ItemStatus.FAILED
                     item.error_message = str(e)
                     failed_count += 1
                     self.item_failed.emit(row_idx, str(e))

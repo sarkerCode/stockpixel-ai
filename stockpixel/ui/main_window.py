@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from stockpixel.config import APP_NAME
 from stockpixel.core.batch_processor import BatchConfig
 from stockpixel.core.preflight import evaluate_preflight
-from stockpixel.core.queue_manager import ImageItem, QueueManager
+from stockpixel.core.queue_manager import ImageItem, ItemStatus, QueueManager
 from stockpixel.core.worker import BatchWorker
 from stockpixel.ui.components.action_bar import ActionBarWidget
 from stockpixel.ui.components.header import HeaderWidget
@@ -268,12 +268,7 @@ class MainWindow(QMainWindow):
         """Opens Windows Explorer at the folder containing the output or source image."""
         if 0 <= row < len(self.queue_manager):
             item = self.queue_manager.items[row]
-            target_path = item.path
-            if item.output_paths:
-                for p in item.output_paths:
-                    if p.exists():
-                        target_path = p
-                        break
+            target_path = item.preferred_output_path or item.path
             if target_path.exists():
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(target_path.parent)))
 
@@ -295,7 +290,7 @@ class MainWindow(QMainWindow):
             )
             if reply == QMessageBox.Yes:
                 for item in self.queue_manager.items:
-                    item.status = "Pending"
+                    item.status = ItemStatus.PENDING
                     item.error_message = ""
                     item.output_paths = []
                 self._refresh_queue_table()
@@ -371,7 +366,7 @@ class MainWindow(QMainWindow):
             excluded = hard + ([] if allow_below_min_mp else warnings)
             if excluded:
                 for issue in excluded:
-                    issue.item.status = "Failed"
+                    issue.item.status = ItemStatus.FAILED
                     issue.item.error_message = issue.reason
                 self._refresh_queue_table()
 

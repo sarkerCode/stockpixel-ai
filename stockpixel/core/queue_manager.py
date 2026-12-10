@@ -1,12 +1,23 @@
 """Image queue state management, metadata extraction, validation, and deduplication."""
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 from PIL import Image
 
 from stockpixel.config import SUPPORTED_EXTENSIONS
 from stockpixel.utils.logger import logger
+
+
+class ItemStatus(StrEnum):
+    """Queue item lifecycle states (values are the displayed strings)."""
+
+    PENDING = "Pending"
+    PROCESSING = "Processing..."
+    COMPLETED = "Completed"
+    FAILED = "Failed"
+    CANCELLED = "Cancelled"
 
 
 @dataclass
@@ -19,7 +30,7 @@ class ImageItem:
     height: int
     file_size_bytes: int
     image_format: str
-    status: str = "Pending"
+    status: ItemStatus = ItemStatus.PENDING
     error_message: str = ""
     output_paths: List[Path] = field(default_factory=list)
     output_warnings: List[str] = field(default_factory=list)
@@ -28,6 +39,14 @@ class ImageItem:
     def dimensions_str(self) -> str:
         """Returns formatted dimensions string (e.g., '1200 x 800')."""
         return f"{self.width} × {self.height}"
+
+    @property
+    def preferred_output_path(self) -> Optional[Path]:
+        """First existing processed output, or None if not processed yet."""
+        for p in self.output_paths:
+            if Path(p).exists():
+                return Path(p)
+        return None
 
     @property
     def file_size_str(self) -> str:
@@ -187,4 +206,8 @@ class QueueManager:
 
     def get_pending_items(self) -> List[Tuple[int, ImageItem]]:
         """Returns indexed list of items that are in 'Pending' status."""
-        return [(idx, item) for idx, item in enumerate(self._items) if item.status == "Pending"]
+        return [
+            (idx, item)
+            for idx, item in enumerate(self._items)
+            if item.status == ItemStatus.PENDING
+        ]

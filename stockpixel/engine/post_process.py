@@ -18,6 +18,13 @@ from stockpixel.config import (
 from stockpixel.utils.logger import logger
 
 
+def _rgb_mean(arr: np.ndarray) -> float:
+    """Mean of RGB channels (alpha ignored) or of a 2-D array."""
+    if arr.ndim == 3:
+        return float(np.mean(arr[:, :, :3]))
+    return float(np.mean(arr))
+
+
 def detect_background_polarity(arr: np.ndarray) -> bool:
     """Detects whether an image has a light background (True) or dark background (False).
 
@@ -40,13 +47,7 @@ def detect_background_polarity(arr: np.ndarray) -> bool:
         arr[-patch_size:, -patch_size:],
     ]
 
-    mean_vals = []
-    for c in corners:
-        if c.ndim == 3:
-            # Grayscale equivalent of RGB
-            mean_vals.append(float(np.mean(c[:, :, :3])))
-        else:
-            mean_vals.append(float(np.mean(c)))
+    mean_vals = [_rgb_mean(c) for c in corners]
 
     return float(np.mean(mean_vals)) >= 128.0
 
@@ -79,10 +80,7 @@ def _detect_light_bg_from_image(image: Image.Image) -> bool:
     w, h = image.size
     p = max(1, min(10, min(h, w) // 10))
     boxes = [(0, 0, p, p), (w - p, 0, w, p), (0, h - p, p, h), (w - p, h - p, w, h)]
-    means = []
-    for box in boxes:
-        arr = np.asarray(image.crop(box), dtype=np.float32)
-        means.append(float(np.mean(arr[:, :, :3])) if arr.ndim == 3 else float(np.mean(arr)))
+    means = [_rgb_mean(np.asarray(image.crop(box))) for box in boxes]
     return float(np.mean(means)) >= 128.0
 
 
@@ -138,82 +136,43 @@ def optimize_silhouette(
 
     is_light_bg = _is_light_bg if _is_light_bg is not None else detect_background_polarity(arr)
 
-    if has_alpha:
-        rgb = arr[:, :, :3]
-        alpha = arr[:, :, 3]
+    rgb = arr[:, :, :3]
+    alpha_ok = arr[:, :, 3] > 50 if has_alpha else True
 
-        if is_light_bg:
-            # Standard black silhouette on white background
-            if clean_background:
-                bg_mask = (
-                    (rgb[:, :, 0] >= bg_threshold)
-                    & (rgb[:, :, 1] >= bg_threshold)
-                    & (rgb[:, :, 2] >= bg_threshold)
-                )
-                rgb[bg_mask] = 255
-
-            # Purify interior solid fill (opaque and dark)
-            fill_mask = (
-                (rgb[:, :, 0] <= solid_fill_threshold)
-                & (rgb[:, :, 1] <= solid_fill_threshold)
-                & (rgb[:, :, 2] <= solid_fill_threshold)
-                & (alpha > 50)
+    if is_light_bg:
+        if clean_background:
+            bg_mask = (
+                (rgb[:, :, 0] >= bg_threshold)
+                & (rgb[:, :, 1] >= bg_threshold)
+                & (rgb[:, :, 2] >= bg_threshold)
             )
-            rgb[fill_mask] = 0
-        else:
-            # White silhouette on dark background
-            if clean_background:
-                dark_bg_mask = (
-                    (rgb[:, :, 0] <= 15)
-                    & (rgb[:, :, 1] <= 15)
-                    & (rgb[:, :, 2] <= 15)
-                )
-                rgb[dark_bg_mask] = 0
+            rgb[bg_mask] = 255
 
-            # Purify white shape interior
-            fill_mask = (
-                (rgb[:, :, 0] >= 215)
-                & (rgb[:, :, 1] >= 215)
-                & (rgb[:, :, 2] >= 215)
-                & (alpha > 50)
-            )
-            rgb[fill_mask] = 255
-
-        res = np.dstack((rgb, alpha))
-        return Image.fromarray(res, mode="RGBA")
+        fill_mask = (
+            (rgb[:, :, 0] <= solid_fill_threshold)
+            & (rgb[:, :, 1] <= solid_fill_threshold)
+            & (rgb[:, :, 2] <= solid_fill_threshold)
+            & alpha_ok
+        )
+        rgb[fill_mask] = 0
     else:
-        if is_light_bg:
-            if clean_background:
-                bg_mask = (
-                    (arr[:, :, 0] >= bg_threshold)
-                    & (arr[:, :, 1] >= bg_threshold)
-                    & (arr[:, :, 2] >= bg_threshold)
-                )
-                arr[bg_mask] = 255
-
-            fill_mask = (
-                (arr[:, :, 0] <= solid_fill_threshold)
-                & (arr[:, :, 1] <= solid_fill_threshold)
-                & (arr[:, :, 2] <= solid_fill_threshold)
+        if clean_background:
+            dark_bg_mask = (
+                (rgb[:, :, 0] <= 15)
+                & (rgb[:, :, 1] <= 15)
+                & (rgb[:, :, 2] <= 15)
             )
-            arr[fill_mask] = 0
-        else:
-            if clean_background:
-                dark_bg_mask = (
-                    (arr[:, :, 0] <= 15)
-                    & (arr[:, :, 1] <= 15)
-                    & (arr[:, :, 2] <= 15)
-                )
-                arr[dark_bg_mask] = 0
+            rgb[dark_bg_mask] = 0
 
-            fill_mask = (
-                (arr[:, :, 0] >= 215)
-                & (arr[:, :, 1] >= 215)
-                & (arr[:, :, 2] >= 215)
-            )
-            arr[fill_mask] = 255
+        fill_mask = (
+            (rgb[:, :, 0] >= 215)
+            & (rgb[:, :, 1] >= 215)
+            & (rgb[:, :, 2] >= 215)
+            & alpha_ok
+        )
+        rgb[fill_mask] = 255
 
-        return Image.fromarray(arr, mode="RGB")
+    return Image.fromarray(arr, mode="RGBA" if has_alpha else "RGB")
 
 
 def optimize_line_art(
@@ -256,47 +215,27 @@ def optimize_line_art(
     working_img = image if has_alpha or image.mode == "RGB" else image.convert("RGB")
     arr = np.array(working_img, dtype=np.uint8)
 
-    if has_alpha:
-        rgb = arr[:, :, :3]
-        alpha = arr[:, :, 3]
+    rgb = arr[:, :, :3]
+    alpha_ok = arr[:, :, 3] > 30 if has_alpha else True
 
-        if clean_background:
-            bg_mask = (
-                (rgb[:, :, 0] >= bg_threshold)
-                & (rgb[:, :, 1] >= bg_threshold)
-                & (rgb[:, :, 2] >= bg_threshold)
-            )
-            rgb[bg_mask] = 255
+    if clean_background:
+        bg_mask = (
+            (rgb[:, :, 0] >= bg_threshold)
+            & (rgb[:, :, 1] >= bg_threshold)
+            & (rgb[:, :, 2] >= bg_threshold)
+        )
+        rgb[bg_mask] = 255
 
-        if deepen_lines:
-            line_mask = (
-                (rgb[:, :, 0] <= dark_threshold)
-                & (rgb[:, :, 1] <= dark_threshold)
-                & (rgb[:, :, 2] <= dark_threshold)
-                & (alpha > 30)
-            )
-            rgb[line_mask] = 0
+    if deepen_lines:
+        line_mask = (
+            (rgb[:, :, 0] <= dark_threshold)
+            & (rgb[:, :, 1] <= dark_threshold)
+            & (rgb[:, :, 2] <= dark_threshold)
+            & alpha_ok
+        )
+        rgb[line_mask] = 0
 
-        res = np.dstack((rgb, alpha))
-        return Image.fromarray(res, mode="RGBA")
-    else:
-        if clean_background:
-            bg_mask = (
-                (arr[:, :, 0] >= bg_threshold)
-                & (arr[:, :, 1] >= bg_threshold)
-                & (arr[:, :, 2] >= bg_threshold)
-            )
-            arr[bg_mask] = 255
-
-        if deepen_lines:
-            line_mask = (
-                (arr[:, :, 0] <= dark_threshold)
-                & (arr[:, :, 1] <= dark_threshold)
-                & (arr[:, :, 2] <= dark_threshold)
-            )
-            arr[line_mask] = 0
-
-        return Image.fromarray(arr, mode="RGB")
+    return Image.fromarray(arr, mode="RGBA" if has_alpha else "RGB")
 
 
 def optimize_illustration(

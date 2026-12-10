@@ -1,6 +1,5 @@
 """Microstock Technical Quality Checker for Adobe Stock, Shutterstock, and Freepik compliance."""
 
-import io
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -218,15 +217,9 @@ class MicrostockQualityChecker:
                 # Check for sRGB in raw profile byte signature. Pillow's
                 # built-in sRGB profile has neither marker, so also check the
                 # profile description via ImageCms.
-                is_srgb = b"sRGB" in icc_profile or b"IEC61966" in icc_profile
-                if not is_srgb:
-                    try:
-                        from PIL import ImageCms
+                from stockpixel.engine.image_utils import is_srgb_icc
 
-                        built = ImageCms.ImageCmsProfile(io.BytesIO(icc_profile))
-                        is_srgb = "srgb" in ImageCms.getProfileDescription(built).lower()
-                    except Exception:
-                        is_srgb = False
+                is_srgb = is_srgb_icc(icc_profile)
                 if is_srgb:
                     checks.append(
                         QualityCheckItem(

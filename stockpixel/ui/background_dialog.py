@@ -33,6 +33,7 @@ from stockpixel.config import (
     DEFAULT_BG_MODE,
     bg_output_dir,
 )
+from stockpixel.core.exporter import ImageExporter
 from stockpixel.core.queue_manager import ImageItem, QueueManager
 from stockpixel.engine.background_remover import remove_background
 from stockpixel.engine.image_utils import load_image
@@ -102,12 +103,7 @@ class BackgroundBatchWorker(QThread):
 
 def _unique_output_path(directory: Path, stem: str) -> Path:
     """Returns a non-overwriting ``*_nobg.png`` path in ``directory``."""
-    candidate = directory / f"{stem}_nobg.png"
-    suffix = 1
-    while candidate.exists():
-        candidate = directory / f"{stem}_nobg_{suffix}.png"
-        suffix += 1
-    return candidate
+    return ImageExporter.get_safe_output_path(directory, stem, ".png", suffix="_nobg")
 
 
 class BackgroundDialog(QDialog):
@@ -366,13 +362,7 @@ class BackgroundDialog(QDialog):
 
     def _source_for_item(self, item: ImageItem) -> Path:
         """Prefers an existing processed output, otherwise uses the source file."""
-        source = item.path
-        if item.output_paths:
-            for path in item.output_paths:
-                if path.exists():
-                    source = path
-                    break
-        return source
+        return item.preferred_output_path or item.path
 
     def _selected_jobs(self) -> List[Tuple[Path, str]]:
         jobs: List[Tuple[Path, str]] = []

@@ -25,7 +25,7 @@ def srgb_profile_bytes() -> Optional[bytes]:
         return None
 
 
-def _is_srgb_icc(icc_profile: Optional[bytes]) -> bool:
+def is_srgb_icc(icc_profile: Optional[bytes]) -> bool:
     """Detects an sRGB ICC profile by signature bytes or profile description."""
     if not icc_profile:
         return False
@@ -39,6 +39,9 @@ def _is_srgb_icc(icc_profile: Optional[bytes]) -> bool:
         except Exception:
             return False
     return False
+
+
+_is_srgb_icc = is_srgb_icc
 
 
 def _normalize_mode(image: Image.Image) -> Image.Image:

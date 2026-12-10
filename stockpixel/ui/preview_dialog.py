@@ -266,12 +266,7 @@ class PreviewDialog(QDialog):
             logger.error(f"Failed to load original pixmap: {e}")
 
         # 2. Upscaled Image
-        upscaled_path = None
-        if self.item.output_paths:
-            for p in self.item.output_paths:
-                if p.exists():
-                    upscaled_path = p
-                    break
+        upscaled_path = self.item.preferred_output_path
 
         if upscaled_path:
             try:
@@ -349,12 +344,7 @@ class PreviewDialog(QDialog):
 
     def _run_quality_check(self):
         """Analyzes the upscaled (or original) image with MicrostockQualityChecker."""
-        target_path = self.item.path
-        if self.item.output_paths:
-            for p in self.item.output_paths:
-                if p.exists():
-                    target_path = p
-                    break
+        target_path = self.item.preferred_output_path or self.item.path
 
         if not target_path.exists():
             return
