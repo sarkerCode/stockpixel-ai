@@ -103,7 +103,7 @@ def _single_tile_times():
 def _tile_counts():
     for dim in (500, 1000, 757, 1376, 2752):
         tile, step = 256, 248
-        starts = list(range(0, dim, step)) if dim > tile else [0]
+        starts = Waifu2xUpscaler._tile_starts(dim, tile, step)
         print(f"  dim={dim}: starts={starts} tiles_1d={len(starts)} last_tile={min(tile, dim - starts[-1])}px")
 
 

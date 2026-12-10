@@ -196,3 +196,22 @@ StockPixel-AI/
 - Update `PROJECT_STATUS.md` immediately upon completing any milestone, phase, or meaningful architectural task.
 - Document exact files created, dependencies installed, test results, and next actions.
 - Keep `PROJECT_STATUS.md` and `AGENTS.md` perfectly synchronized with repository reality.
+
+---
+
+## 11. Performance & Quality Workflow
+
+- Benchmark before and after engine changes on target hardware using
+  scripts/bench.py (smoke tier minimum); record numbers in PROJECT_STATUS.md.
+- Tiling or stitching changes require seam-equivalence tests against a
+  single-tile reference.
+- Quality-affecting changes (models, resamplers, tile skips, quantization)
+  require ground-truth PSNR or visual crop checks. Exact-uniform tile skip
+  is approved (identity within 1 LSB, measured); epsilon-range skips are not.
+- Memory budget: process peak working set under 2 GB on the 8 GB target at
+  the 70 MP stock ceiling; measure in a fresh subprocess via
+  PeakWorkingSetSize, never tracemalloc alone.
+- Dead code: unreachable UI features are removed together with backend,
+  tests and packaging references in a single commit.
+- Commits: provide per-phase commit messages for the user to run (Section
+  9), unless the user explicitly asks the agent to commit.

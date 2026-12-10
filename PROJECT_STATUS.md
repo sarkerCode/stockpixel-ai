@@ -643,3 +643,31 @@ tile 256 (peak arena approx 0.5 GB) vs 6.6 s at tile 384 (peak approx 1.64 GB);
 sliver tiles confirmed at common sizes (500px last tile 4px, 1000px
 last tile 8px at tile 256). Session-load is far below the 0.5 s/batch gate,
 so no cross-batch engine cache will be added (Step 9 gate).
+Completion notes (Steps 2-11):
+- Step 2: redistributed tile starts (500px: 9->4 tiles, 1000px: 25->16 at
+  tile 256) plus exact-uniform identity fill; synthetic PSNR unchanged
+  (24.24 -> 24.21 on the smoke sample, run variance).
+- Step 3: single batch_finished emission, safe close waits (main and BG
+  dialogs), rotating file log at LOCALAPPDATA StockPixel-AI logs app.log.
+- Step 4: oversized exports keep the file but record output_warnings;
+  queue shows Completed with warning icon and tooltip.
+- Step 5: unreachable vector stack deleted (dialogs, vector package,
+  potracer dependency, SVG hidden imports, 15 tests). Test count 97 -> 82
+  from that step alone, before later additions.
+- Step 6: preferred_output_path property, ItemStatus StrEnum (display
+  strings unchanged), exporter safe-path reused for BG-Removed, unified
+  RGB/RGBA post-processing (pixel-identical tests), shared sRGB detection.
+- Step 7: ModePreset dataclass; precedence Adobe pass models, then user
+  denoise toggle, then mode default.
+- Step 8: preview loads proxy (max 2048px) and runs quality check in a
+  worker thread with fit-zoom default; tile-weighted progress with ETA;
+  Retry Failed button (failed items only); single combined preflight
+  dialog; QSettings persistence (sandboxed unique org in tests).
+- Step 9 gate: session load measured approx 0.09 s, far below the 0.5 s
+  cache gate - no cross-batch engine cache added. BG prune skipped (no
+  profile evidence over 20 percent).
+- Step 10: spec uses SPECPATH, UPX off (startup proxy unchanged at 4-15 ms
+  for --test early exit; bundle 290.7 MB), EXE version resource 1.1.0.0,
+  APP_VERSION 1.1.0, pytest slow markers (fast subset: 80 passed,
+  11 deselected), unused imports cleaned.
+- Step 11: full suite 91 passed. EXE rebuilt and smoke-tested.
