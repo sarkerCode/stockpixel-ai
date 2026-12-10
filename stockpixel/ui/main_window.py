@@ -479,8 +479,10 @@ class MainWindow(QMainWindow):
             )
             if reply == QMessageBox.Yes:
                 self.worker.cancel()
-                self.worker.wait(3000)
-                event.accept()
+                if self.worker.wait(30000):
+                    event.accept()
+                else:
+                    event.ignore()
             else:
                 event.ignore()
         else:

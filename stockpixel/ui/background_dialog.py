@@ -445,17 +445,20 @@ class BackgroundDialog(QDialog):
             self.lbl_status.setText("⏸ Stopping after the current image...")
             self.btn_cancel.setEnabled(False)
 
-    def _stop_worker(self, timeout_ms: int = 5000) -> None:
-        """Stops any active batch worker safely."""
+    def _stop_worker(self, timeout_ms: int = 30000) -> bool:
+        """Cancels and waits for the batch worker; True when fully stopped."""
         worker = self._batch_worker
         if worker and worker.isRunning():
             worker.cancel()
-            worker.wait(timeout_ms)
+            return worker.wait(timeout_ms)
+        return True
 
     def closeEvent(self, event):
-        self._stop_worker()
-        event.accept()
+        if self._stop_worker():
+            event.accept()
+        else:
+            event.ignore()
 
     def reject(self):
-        self._stop_worker()
-        super().reject()
+        if self._stop_worker():
+            super().reject()

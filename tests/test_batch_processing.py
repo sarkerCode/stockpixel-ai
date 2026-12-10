@@ -181,6 +181,7 @@ def test_batch_worker_sequential_execution(
         assert item.output_paths[0].exists()
         assert item.output_paths[0].parent.name == "upscaled"
         assert item.output_paths[0].parent.parent == item.path.parent
+    assert worker.wait(5000)
 
 
 def test_batch_worker_error_recovery(qtbot, tmp_path: Path, temp_output_dir: Path):
@@ -246,6 +247,7 @@ def test_batch_worker_error_recovery(qtbot, tmp_path: Path, temp_output_dir: Pat
     assert valid_item.status == "Completed"
 
     assert finished_signals[0] == (2, 1, 1)
+    assert worker.wait(5000)
 
 
 def test_batch_worker_cancellation(
@@ -278,6 +280,7 @@ def test_batch_worker_cancellation(
 
     assert len(cancelled_called) == 1
     assert worker.is_cancelled()
+    assert worker.wait(5000)
 
 
 def _make_item(tmp_path: Path, name: str, size, image_format: str) -> ImageItem:
@@ -532,3 +535,37 @@ def test_batch_worker_png_adobe_preset(qtbot, tmp_path: Path, temp_output_dir: P
     with Image.open(item.output_paths[0]) as saved:
         assert saved.size == (320, 320)
         assert saved.format == "PNG"
+
+def test_batch_worker_model_load_failure_emits_finished_once(qtbot, tmp_path, monkeypatch):
+    """Model-load failure emits batch_finished exactly once (finally block)."""
+    import stockpixel.core.worker as worker_mod
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(worker_mod, "Waifu2xUpscaler", _boom)
+    src = tmp_path / "x.png"
+    Image.new("RGB", (16, 16), (255, 255, 255)).save(src)
+    item = ImageItem(
+        path=src, filename="x.png", width=16, height=16,
+        file_size_bytes=100, image_format="PNG",
+    )
+    worker = BatchWorker(items=[(0, item)], model_name="scale2x")
+    finished = []
+    worker.batch_finished.connect(lambda t, c, f: finished.append((t, c, f)))
+    with qtbot.waitSignal(worker.batch_finished, timeout=10000):
+        worker.start()
+    worker.wait(5000)
+    assert finished == [(1, 0, 1)]
+
+
+def test_logger_has_file_handler():
+    """Packaged (windowed) app must persist logs to a rotating file."""
+    import logging
+    import logging.handlers
+
+    from stockpixel.utils.logger import logger
+
+    assert any(
+        isinstance(h, logging.handlers.RotatingFileHandler) for h in logger.handlers
+    )

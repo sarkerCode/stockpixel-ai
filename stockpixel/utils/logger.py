@@ -1,7 +1,9 @@
 """Logging configuration for StockPixel AI."""
 
 import logging
+import os
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 
@@ -28,6 +30,18 @@ def setup_logger(name: str = "StockPixel") -> logging.Logger:
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
+
+    # Windowed PyInstaller builds have no console; persist logs to disk.
+    try:
+        log_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "StockPixel-AI" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_dir / "app.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8"
+        )
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
+    except Exception:
+        pass
 
     return logger
 

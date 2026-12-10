@@ -164,7 +164,7 @@ class BatchWorker(QThread):
                     self.batch_progress.emit(
                         processed_count, total_items, completed_count, failed_count
                     )
-                self.batch_finished.emit(total_items, completed_count, failed_count)
+                # batch_finished is emitted once by the finally block.
                 return
 
             for row_idx, item in self.items:
