@@ -61,13 +61,13 @@ AMBIGUOUS_RADIUS_FACTOR = 0.65
 # Pure-white mode only: drop shadows around a colored subject sit just outside
 # the white radius as a border-connected band of low-chroma pixels (warm gray
 # from bounce light, not pure neutral). The band is not deleted outright:
-# its alpha is scaled down so it reads as a soft shadow on light backgrounds
-# and nearly vanishes on dark ones, instead of a solid white halo. Chromatic
+# its alpha is set to zero so no shadow remains on any background, instead of
+# a solid white halo. Chromatic
 # subjects (the pure-white use case) sit far above the chroma ceiling;
 # white-on-white artwork belongs in Smart mode.
 SHADOW_MAX_DISTANCE = 120.0  # OpenCV Lab units (L scaled 0-255)
 SHADOW_MAX_CHROMA = 32
-SHADOW_ALPHA_KEEP = 0.12
+SHADOW_ALPHA_KEEP = 0.0  # shadows are removed outright (Pixelcut parity)
 # Tier 2: the darker warm shadow core hugging the subject (bounce-light tint
 # pushes chroma and distance well past tier 1). Only pixels within a short
 # spatial distance of the confident subject core qualify, which keeps pale

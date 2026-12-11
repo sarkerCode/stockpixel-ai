@@ -707,3 +707,7 @@ pale hearts edges: false transparent 0.33%). Hearts regression with guard:
 IoU 0.9829, false transparent 0.047%. Also fixed edge propagation to only
 recolor pixels within 12px of an opaque seed (far background noise kept its
 original near-white RGB instead of inheriting distant subject colors).
+Shadow alpha keep changed 0.12 -> 0.0 (full removal) after visual review
+on white: the faded band still showed as a mauve tint and corner speckle
+from JPEG texture. Binary IoU unchanged (0.9482 rose / 0.9829 hearts);
+white-composite now matches the Pixelcut reference visually.
