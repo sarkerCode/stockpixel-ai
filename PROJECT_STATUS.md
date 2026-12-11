@@ -711,3 +711,9 @@ Shadow alpha keep changed 0.12 -> 0.0 (full removal) after visual review
 on white: the faded band still showed as a mauve tint and corner speckle
 from JPEG texture. Binary IoU unchanged (0.9482 rose / 0.9829 hearts);
 white-composite now matches the Pixelcut reference visually.
+Tier-2 widening measured on both references: rose IoU 0.9454 -> 0.9534
+(false opaque 1.68% -> 1.38%, artwork loss 0.04%), hearts IoU 0.9829 ->
+0.9819 with luminance guard (false transparent 0.13%, no visible speckle).
+Remaining rose shadow core (dark, chroma > 64) is left untouched: widening
+further erodes petal edges. Classical ceiling for photo shadows; flat
+illustration remains at Pixelcut parity (0.98 IoU).

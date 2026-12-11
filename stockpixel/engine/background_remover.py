@@ -72,8 +72,9 @@ SHADOW_ALPHA_KEEP = 0.0  # shadows are removed outright (Pixelcut parity)
 # pushes chroma and distance well past tier 1). Only pixels within a short
 # spatial distance of the confident subject core qualify, which keeps pale
 # artwork interiors safe.
-SHADOW_TIER2_MAX_DISTANCE = 180.0
-SHADOW_TIER2_MAX_CHROMA = 48
+SHADOW_TIER2_MAX_DISTANCE = 200.0
+SHADOW_TIER2_MAX_CHROMA = 64
+SHADOW_CORE_MIN_CHROMA = 80
 SHADOW_TIER2_MAX_SPATIAL = 28.0
 
 
@@ -388,7 +389,7 @@ def remove_background(
         # chromatic. (Ramp alpha alone cannot define this: shadow pixels
         # past the ramp also reach alpha 1.0.)
         core = (distance > SHADOW_TIER2_MAX_DISTANCE) | (
-            (chroma > SHADOW_TIER2_MAX_CHROMA) & (distance > radius)
+            (chroma > SHADOW_CORE_MIN_CHROMA) & (distance > radius)
         )
         if np.any(core):
             spatial_to_core = cv2.distanceTransform(
