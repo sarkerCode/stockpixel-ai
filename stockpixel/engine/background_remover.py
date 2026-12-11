@@ -68,6 +68,13 @@ AMBIGUOUS_RADIUS_FACTOR = 0.65
 SHADOW_MAX_DISTANCE = 120.0  # OpenCV Lab units (L scaled 0-255)
 SHADOW_MAX_CHROMA = 32
 SHADOW_ALPHA_KEEP = 0.12
+# Tier 2: the darker warm shadow core hugging the subject (bounce-light tint
+# pushes chroma and distance well past tier 1). Only pixels within a short
+# spatial distance of the confident subject core qualify, which keeps pale
+# artwork interiors safe.
+SHADOW_TIER2_MAX_DISTANCE = 180.0
+SHADOW_TIER2_MAX_CHROMA = 48
+SHADOW_TIER2_MAX_SPATIAL = 28.0
 
 
 def detect_background_color(
@@ -376,6 +383,34 @@ def remove_background(
                 (distance <= radius) | shadow_candidate, distance <= radius
             )
             shadow_small = shadow_candidate & connected
+
+        # Confident subject: far from white in Lab distance, or strongly
+        # chromatic. (Ramp alpha alone cannot define this: shadow pixels
+        # past the ramp also reach alpha 1.0.)
+        core = (distance > SHADOW_TIER2_MAX_DISTANCE) | (
+            (chroma > SHADOW_TIER2_MAX_CHROMA) & (distance > radius)
+        )
+        if np.any(core):
+            spatial_to_core = cv2.distanceTransform(
+                np.where(core, 0, 255).astype(np.uint8), cv2.DIST_L2, 5
+            )
+            # Luminance ceiling keeps pale artwork edges (mean > 205) out of
+            # tier 2; measured shadow bands sit well below it.
+            tier2_candidate = (
+                (chroma <= SHADOW_TIER2_MAX_CHROMA)
+                & (distance > radius)
+                & (distance <= SHADOW_TIER2_MAX_DISTANCE)
+                & (spatial_to_core <= SHADOW_TIER2_MAX_SPATIAL)
+                & (small_rgb.mean(axis=2) <= 205.0)
+                & (~core)
+            )
+            if np.any(tier2_candidate):
+                connected2 = _seed_connected_mask(
+                    (distance <= radius) | tier2_candidate, distance <= radius
+                )
+                shadow_small |= tier2_candidate & connected2
+
+        if np.any(shadow_small):
             alpha_small[shadow_small] *= SHADOW_ALPHA_KEEP
 
     if ambiguous_background:
@@ -396,13 +431,17 @@ def remove_background(
     # subject color into the partial-alpha band so no white/cream halo remains
     # on dark or colored backgrounds (done in segmentation space).
     small_rgb_decontam = small_rgb.copy()
-    edge_small = (alpha_small > 0.05) & (alpha_small < 0.95)
+    # Only true subject-edge pixels (near an opaque seed, not shadow band)
+    # get propagated color; far-away faint pixels keep their original RGB so
+    # low-alpha background noise cannot inherit distant subject colors.
+    edge_small = (alpha_small > 0.05) & (alpha_small < 0.95) & (~shadow_small)
     seed_small = alpha_small >= 0.95
     if np.any(edge_small) and np.any(seed_small):
         seed_src = np.where(seed_small, 0, 255).astype(np.uint8)
-        _, labels = cv2.distanceTransformWithLabels(
+        spatial_dist, labels = cv2.distanceTransformWithLabels(
             seed_src, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL
         )
+        edge_small &= spatial_dist <= 12.0
         _sh, _sw = seed_small.shape
         seed_coords = np.argwhere(seed_small)
         seed_flat = (seed_coords[:, 0] * _sw + seed_coords[:, 1]).astype(np.int64)

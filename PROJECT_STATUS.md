@@ -697,3 +697,13 @@ stayed as a white halo. Shadow detection now uses seed-connected components
 <= 120, faded to 12% alpha instead of deleted. Rose IoU 0.8655 -> 0.9454
 (false opaque 4.53% -> 1.68%, artwork loss 0.000%); hearts regression
 image IoU 0.9686 -> 0.9829 (false transparent 0.027%).
+Follow-up (rose petals frame, 1376x768, Pixelcut reference): tier-1 shadow
+fade missed warm enclosed shadows (chroma median 22, Lab distance median
+82, seed-connected pockets). Added tier-2 near-core shadow fade
+(chroma <= 48, distance <= 180, within 28px of confident subject core,
+luminance <= 205 to protect pale artwork edges) at the same 12% alpha keep.
+Rose IoU 0.9454 -> 0.9482 with lum guard (0.9700 without, but that eroded
+pale hearts edges: false transparent 0.33%). Hearts regression with guard:
+IoU 0.9829, false transparent 0.047%. Also fixed edge propagation to only
+recolor pixels within 12px of an opaque seed (far background noise kept its
+original near-white RGB instead of inheriting distant subject colors).
