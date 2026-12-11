@@ -37,11 +37,15 @@ BG_REMOVED_FOLDER_NAME = "BG-Removed"
 # Background removal modes
 BG_MODE_SMART = "smart"
 BG_MODE_PURE_WHITE = "pure_white"
+BG_MODE_AI = "ai"
+BG_MODE_AUTO = "auto"
 BACKGROUND_MODES = [
+    (BG_MODE_AUTO, "Auto (Recommended)"),
     (BG_MODE_SMART, "Smart / Colored Background"),
     (BG_MODE_PURE_WHITE, "Isolated On Pure White Background"),
+    (BG_MODE_AI, "AI Subject (Photo)"),
 ]
-DEFAULT_BG_MODE = BG_MODE_SMART
+DEFAULT_BG_MODE = BG_MODE_AUTO
 
 
 def bg_output_dir(source_path: Path) -> Path:

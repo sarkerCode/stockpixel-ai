@@ -8,13 +8,21 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 from stockpixel.config import (
+    BG_MODE_AI,
+    BG_MODE_AUTO,
     BG_MODE_PURE_WHITE,
     BG_MODE_SMART,
     BACKGROUND_MODES,
     bg_output_dir,
 )
 from stockpixel.core.queue_manager import ImageItem, QueueManager
-from stockpixel.engine.background_remover import detect_background_color, remove_background
+from stockpixel.engine import ai_matting
+from stockpixel.engine.ai_matting import MODNET_MODEL_PATH, _guided_filter
+from stockpixel.engine.background_remover import (
+    _looks_like_photo,
+    detect_background_color,
+    remove_background,
+)
 from stockpixel.ui.background_dialog import BackgroundBatchWorker, BackgroundDialog
 
 
@@ -239,8 +247,8 @@ def test_background_dialog_initialization(qapp, tmp_path: Path):
     assert dialog._batch_worker is None
 
     modes = [dialog.combo_mode.itemData(i) for i in range(dialog.combo_mode.count())]
-    assert set(modes) == {BG_MODE_SMART, BG_MODE_PURE_WHITE}
-    assert dialog.combo_mode.currentData() == BG_MODE_SMART
+    assert set(modes) == {BG_MODE_AUTO, BG_MODE_SMART, BG_MODE_PURE_WHITE, BG_MODE_AI}
+    assert dialog.combo_mode.currentData() == BG_MODE_AUTO
 
 
 def test_background_batch_button_enabled_for_queue(qapp, tmp_path: Path):
@@ -250,7 +258,7 @@ def test_background_batch_button_enabled_for_queue(qapp, tmp_path: Path):
 
     assert dialog.btn_bulk.isEnabled()
     assert dialog.btn_bulk.text().startswith("▶")
-    assert len(BACKGROUND_MODES) == 2
+    assert len(BACKGROUND_MODES) == 4
 
 
 def test_background_dialog_batches_only_selected_images(
@@ -295,3 +303,124 @@ def test_pure_white_mode_removes_drop_shadow():
         remove_background(img, tolerance=32, feather=2, mode=BG_MODE_SMART)
     )
     assert smart[128, 195, 3] > 150  # Smart mode leaves shadows untouched
+
+
+def test_smart_solidifies_tinted_white_petal():
+    """Tinted near-white petals enclosed by shading stay opaque (Pixelcut parity)."""
+    img = Image.new("RGB", (600, 400), "white")
+    draw = ImageDraw.Draw(img)
+    for dx, dy in [(0, 0), (55, 10), (-55, 10), (25, -45), (-25, -45)]:
+        draw.ellipse(
+            [150 + dx - 38, 150 + dy - 24, 150 + dx + 38, 150 + dy + 24],
+            fill=(248, 250, 253),
+            outline=(196, 212, 230),
+            width=3,
+        )
+    draw.ellipse([134, 134, 166, 166], fill=(245, 200, 40))
+
+    out = np.asarray(remove_background(img, tolerance=32, feather=2))
+    assert out[160, 205, 3] > 200  # right petal interior
+    assert out[150, 150, 3] == 255  # flower center
+    assert out[20, 20, 3] == 0  # surrounding white background
+
+
+def test_smart_keeps_cream_envelope_opaque_on_white():
+    """A cream envelope is subject, not background, on a white canvas."""
+    img = Image.new("RGB", (600, 400), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([150, 130, 450, 350], fill=(243, 234, 211), outline=(205, 185, 140), width=3)
+    draw.line([150, 350, 300, 220], fill=(205, 185, 140), width=3)
+    draw.line([450, 350, 300, 220], fill=(205, 185, 140), width=3)
+    draw.ellipse([240, 60, 360, 180], fill=(220, 60, 80))
+    draw.ellipse([120, 80, 240, 170], fill=(60, 140, 70))
+
+    out = np.asarray(remove_background(img, tolerance=32, feather=2))
+    assert out[300, 300, 3] > 200  # envelope interior solid
+    assert out[120, 300, 3] == 255  # bouquet flower preserved
+    assert out[30, 30, 3] == 0  # outer white removed
+
+
+def test_smart_keeps_wreath_center_transparent():
+    """A wreath ring stays opaque while its enclosed center stays transparent."""
+    img = Image.new("RGB", (600, 400), "white")
+    draw = ImageDraw.Draw(img)
+    draw.ellipse([180, 60, 420, 340], outline=(70, 110, 60), width=22)
+    draw.ellipse([393, 188, 417, 212], fill=(220, 60, 80))
+
+    out = np.asarray(remove_background(img, tolerance=32, feather=2))
+    assert out[200, 300, 3] == 0  # wreath center is background
+    assert out[65, 300, 3] == 255  # ring preserved
+
+
+def test_auto_mode_keeps_scattered_pattern_opaque():
+    """Auto must not route scattered flat patterns to the AI matting model."""
+    img = Image.new("RGB", (400, 300), "white")
+    draw = ImageDraw.Draw(img)
+    centers = [(60, 60), (170, 90), (300, 70), (90, 190), (220, 170), (340, 230)]
+    colors = [(220, 60, 80), (60, 140, 70), (240, 180, 40), (90, 120, 220)]
+    for i, (cx, cy) in enumerate(centers):
+        draw.ellipse([cx - 20, cy - 20, cx + 20, cy + 20], fill=colors[i % len(colors)])
+
+    out = np.asarray(remove_background(img, tolerance=32, feather=2, mode=BG_MODE_AUTO))
+    for cx, cy in centers:
+        assert out[cy, cx, 3] > 200
+    assert out[10, 10, 3] == 0
+
+
+def test_ai_mode_falls_back_when_model_fails(monkeypatch):
+    """A failing/unavailable AI model must never produce an empty image."""
+    def _boom(*args, **kwargs):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(ai_matting, "predict_alpha", _boom)
+    img = Image.new("RGB", (300, 300), "white")
+    ImageDraw.Draw(img).ellipse([90, 90, 210, 210], fill=(220, 60, 80))
+
+    out = np.asarray(remove_background(img, tolerance=32, feather=2, mode=BG_MODE_AI))
+    assert out[150, 150, 3] == 255
+    assert out[10, 10, 3] == 0
+
+
+def test_guided_filter_sharpens_alpha_at_guide_edge():
+    """Guided filtering pulls a smooth alpha ramp onto the guide's true edge."""
+    guide = np.zeros((100, 100), dtype=np.float32)
+    guide[:, 50:] = 1.0
+    xs = np.tile(np.arange(100, dtype=np.float32), (100, 1))
+    p = np.clip((xs - 45.0) / 20.0, 0.0, 1.0).astype(np.float32)
+
+    q = _guided_filter(guide, p, radius_px=4, eps=1e-4)
+    assert float(q[50, 49]) < float(p[50, 49]) - 0.04  # pushed down pre-edge
+    assert float(q[50, 51]) > float(p[50, 51]) + 0.04  # pushed up post-edge
+
+
+def test_looks_like_photo_router():
+    """Fabricated photo texture routes to AI; scattered discs stay artwork."""
+    rng = np.random.default_rng(0)
+    photo = rng.integers(0, 256, size=(200, 200, 3), dtype=np.uint8)
+    dist_photo = np.zeros((200, 200), dtype=np.float32)
+    dist_photo[:, 100:] = 90
+    dist_photo[60:140, 60:140] = 150
+    assert _looks_like_photo(photo, dist_photo, radius=10.0, edge_width=10.0) is True
+
+    pattern_img = Image.new("RGB", (200, 200), "white")
+    draw = ImageDraw.Draw(pattern_img)
+    dist_pattern = np.zeros((200, 200), dtype=np.float32)
+    yy, xx = np.mgrid[0:200, 0:200]
+    for cx, cy in [(40, 40), (120, 60), (60, 140), (160, 160)]:
+        draw.ellipse([cx - 18, cy - 18, cx + 18, cy + 18], fill=(220, 60, 80))
+        dist_pattern[(xx - cx) ** 2 + (yy - cy) ** 2 <= 18**2] = 100
+    assert _looks_like_photo(np.asarray(pattern_img), dist_pattern, 10.0, 10.0) is False
+
+
+def test_ai_matting_real_model_smoke():
+    """Bundled MODNet segments a salient red subject on white (skipped if absent)."""
+    import pytest
+
+    if not MODNET_MODEL_PATH.is_file():
+        pytest.skip("MODNet model not bundled")
+    img = Image.new("RGB", (400, 300), "white")
+    ImageDraw.Draw(img).ellipse([120, 80, 280, 220], fill=(220, 60, 80))
+
+    alpha = ai_matting.predict_alpha(np.asarray(img), feather=2)
+    assert float(alpha[150, 200]) > 0.8
+    assert float(alpha[10, 10]) < 0.2

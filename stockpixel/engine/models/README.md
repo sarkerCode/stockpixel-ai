@@ -10,6 +10,7 @@ This directory contains pretrained ONNX neural network models utilized by StockP
 | :--- | :--- | :--- | :--- | :--- |
 | `scale2x.onnx` | Waifu2x CUnet (Art) | 2x Super-Resolution | ~5.18 MB | MIT License |
 | `noise1_scale2x.onnx` | Waifu2x CUnet (Art) | 2x Super-Resolution + JPEG Artifact Denoising | ~5.18 MB | MIT License |
+| `modnet.onnx` | MODNet (portrait matting) | AI Subject background removal (photo mode only) | 25.89 MB, SHA-256 `07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9` | Apache-2.0 License |
 
 ---
 
@@ -30,3 +31,10 @@ This directory contains pretrained ONNX neural network models utilized by StockP
 - **Author**: nagadomi / DeepGHS community
 - **License**: MIT License
 - **Redistribution Terms**: The MIT License explicitly allows copying, modification, merging, publishing, distribution, and commercial use.
+
+### MODNet (`modnet.onnx`)
+
+- **Source**: Xenova/modnet ONNX export (https://huggingface.co/Xenova/modnet), upstream MODNet portrait matting (https://github.com/ZhihongZhang/MODNet)
+- **License**: Apache-2.0 (as tagged on the Hugging Face model card)
+- **Redistribution Terms**: Apache-2.0 permits copying, modification, and commercial redistribution with attribution and license notice.
+- **Usage constraint**: Portrait-matting prior. StockPixel routes only photographic single-subject images to it (Auto mode); flat patterns/artwork always use the deterministic engine, and degenerate mattes fall back automatically.

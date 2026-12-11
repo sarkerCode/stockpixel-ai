@@ -1,6 +1,6 @@
 """Offline precision background removal for flat-color artwork.
 
-Two modes are supported:
+Four modes are supported:
 
 * **Smart** learns the background color from the whole image plus its border ring
   and measures the real JPEG/anti-aliasing spread. When that color is a major
@@ -8,12 +8,20 @@ Two modes are supported:
   color cluster are removed so large motif shapes survive.
 * **Pure white** skips color learning entirely and treats near-white pixels as the
   background. It is faster and more accurate for genuinely white source images.
+* **AI Subject** runs a small CPU matting model (MODNet, guided refinement)
+  for photographic subjects; patterns/artwork must not use it.
+* **Auto** routes photographic single-subject images to AI and everything
+  else (flat artwork, patterns, wreaths) to the deterministic engine.
 
-The alpha mask is derived from the measured color distance instead of a global
-blur, so solid artwork stays 100% opaque and only true edges receive
-anti-aliased transparency. No network calls or segmentation models are required.
-GrabCut was deliberately removed: its global color model destroys flat artwork
-whose subject colors share tones with the background.
+The deterministic alpha mask is derived from the measured color distance
+instead of a global blur, so solid artwork stays 100% opaque and only true
+edges receive anti-aliased transparency. A watershed assignment then claims
+the uncertain near-background band for foreground/background along real
+image gradients, enclosed holes are classified by size and color distance
+(cream envelope interiors fill opaque; wreath centers stay transparent),
+and subject interiors are solidified to full opacity. GrabCut was
+deliberately removed: its global color model destroys flat artwork whose
+subject colors share tones with the background.
 """
 
 from typing import Optional, Tuple
@@ -22,7 +30,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from stockpixel.config import BG_MODE_PURE_WHITE, BG_MODE_SMART
+from stockpixel.config import BG_MODE_AI, BG_MODE_AUTO, BG_MODE_PURE_WHITE, BG_MODE_SMART
+from stockpixel.engine import ai_matting
 from stockpixel.utils.logger import logger
 
 # Higher than the old 1600 px cap: a 4x upscale of the mask created a wide,
@@ -58,6 +67,15 @@ BLACK_HOLE_FILL_SHARE = 0.80
 # background regions connected to the image border.
 AMBIGUOUS_BACKGROUND_COVERAGE_MAX = 0.50
 AMBIGUOUS_RADIUS_FACTOR = 0.65
+# Enclosed near-background components (holes/gaps inside the foreground):
+# a mean OpenCV-Lab distance at or above max(HOLE_MEAN_MIN_DISTANCE,
+# HOLE_MEAN_RADIUS_FRACTION * radius) reads as subject interior (tinted
+# petals, cream envelope, fruit highlights) and fills opaque; below it
+# reads as genuine background pocket (pattern gaps, wreath centers) and
+# stays transparent. Tiny pinholes always fill (mottling).
+HOLE_MEAN_MIN_DISTANCE = 3.0
+HOLE_MEAN_RADIUS_FRACTION = 0.45
+PINHOLE_FRACTION = 0.0002
 # Pure-white mode only: drop shadows around a colored subject sit just outside
 # the white radius as a border-connected band of low-chroma pixels (warm gray
 # from bounce light, not pure neutral). The band is not deleted outright:
@@ -269,6 +287,131 @@ def _estimate_background_radius(
     return min(radius, tolerance_radius)
 
 
+def _enclosed_fill_lookup(
+    labels: np.ndarray,
+    count: int,
+    distance: np.ndarray,
+    mean_threshold: float,
+    force_fill: bool = False,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Classifies enclosed components for seed/hole filling (vectorized).
+
+    Returns ``(fill_lookup, bg_lookup)`` indexed by component label. A
+    component fills (becomes foreground) when its mean Lab distance to the
+    background color is subject-like, when it is a pinhole, or when forced
+    (ambiguous same-color motifs); otherwise it stays background.
+    """
+    areas = np.bincount(labels.ravel(), minlength=count).astype(np.float64)
+    sums = np.bincount(labels.ravel(), weights=distance.ravel(), minlength=count)
+    means = sums / np.maximum(areas, 1.0)
+    border_ids = np.unique(
+        np.concatenate((labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]))
+    )
+    enclosed = np.ones(count, dtype=bool)
+    enclosed[0] = False
+    enclosed[border_ids] = False
+    pinhole = max(16.0, PINHOLE_FRACTION * float(distance.size))
+    fill = enclosed & (
+        (means >= mean_threshold) | (areas <= pinhole) | bool(force_fill)
+    )
+    return fill, enclosed & ~fill
+
+
+def _structural_fg_mask(
+    small_rgb: np.ndarray,
+    distance: np.ndarray,
+    radius: float,
+    edge_width: float,
+    alpha_dist: np.ndarray,
+    ambiguous_background: bool,
+) -> Optional[np.ndarray]:
+    """Assigns the uncertain near-background band via seeded watershed.
+
+    Confident background seeds are tight-core pixels connected to the
+    border; confident foreground seeds are pixels past the distance ramp.
+    Enclosed near-background components are seeded by the hole rule
+    (tinted interiors foreground, pure-background pockets background), so
+    pattern gaps and wreath centers stay transparent while pale petals,
+    cream subjects and highlights become solid foreground. Returns None
+    when seeding is impossible (caller falls back to distance alpha).
+    """
+    bg_seed = _border_connected_mask(distance <= radius * 0.55)
+    fg_seed = distance >= radius + edge_width
+
+    core = distance <= radius
+    fill_mask = np.zeros(distance.shape, dtype=bool)
+    mean_threshold = max(HOLE_MEAN_MIN_DISTANCE, HOLE_MEAN_RADIUS_FRACTION * radius)
+    count, labels = cv2.connectedComponents(core.astype(np.uint8), connectivity=8)
+    if count > 2:
+        fill_lookup, bg_lookup = _enclosed_fill_lookup(
+            labels, count, distance, mean_threshold, force_fill=ambiguous_background
+        )
+        fill_mask = fill_lookup[labels]
+        fg_seed |= fill_mask
+        bg_seed |= bg_lookup[labels]
+
+    fg_seed &= ~bg_seed
+    if not np.any(fg_seed) or not np.any(bg_seed):
+        return None
+
+    markers = np.zeros(distance.shape, dtype=np.int32)
+    markers[bg_seed] = 1
+    markers[fg_seed] = 2
+    try:
+        cv2.watershed(small_rgb, markers)
+    except cv2.error:
+        return None
+
+    fg_mask = markers == 2
+    fg_mask |= (markers == -1) & (alpha_dist >= 0.5)
+
+    # Post-pass: enclosed regions the watershed still assigned to
+    # background but which read as subject interior by color/size.
+    count2, labels2 = cv2.connectedComponents((~fg_mask).astype(np.uint8), connectivity=8)
+    if count2 > 2:
+        fill_lookup2, _ = _enclosed_fill_lookup(labels2, count2, distance, mean_threshold)
+        post_fill = fill_lookup2[labels2]
+        fg_mask |= post_fill
+        fill_mask |= post_fill
+    return fg_mask, fill_mask
+
+
+def _looks_like_photo(
+    small_rgb: np.ndarray, distance: np.ndarray, radius: float, edge_width: float
+) -> bool:
+    """Heuristic router: single textured subject vs flat artwork/patterns.
+
+    Photographic images have one dominant foreground component, lots of
+    fine gradient texture everywhere, and comparatively little flat
+    background-color coverage. Patterns, wreaths and flat illustrations
+    fail at least one test and stay on the deterministic engine, where
+    portrait-matting models are known to hallucinate.
+    """
+    fg_core = distance >= radius + edge_width
+    fg_total = int(np.count_nonzero(fg_core))
+    if fg_total < 0.02 * distance.size or fg_total > 0.92 * distance.size:
+        return False
+    _, _, stats, _ = cv2.connectedComponentsWithStats(
+        fg_core.astype(np.uint8), connectivity=8
+    )
+    if len(stats) <= 1:
+        return False
+    areas = stats[1:, cv2.CC_STAT_AREA].astype(np.float64)
+    significant = areas >= max(64.0, 0.0005 * distance.size)
+    if not np.any(significant):
+        return False
+    largest_share = float(areas.max()) / float(fg_total)
+    if largest_share < 0.60 or int(np.count_nonzero(significant)) > 10:
+        return False
+    if float(np.count_nonzero(distance <= radius)) / float(distance.size) >= 0.65:
+        return False
+    gray = cv2.cvtColor(small_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    grad_coverage = float(np.count_nonzero(np.hypot(gx, gy) > 80.0)) / float(distance.size)
+    return grad_coverage >= 0.10
+
+
 def remove_background(
     image: Image.Image,
     tolerance: int = 32,
@@ -292,7 +435,8 @@ def remove_background(
         tolerance: Upper bound for the measured background color radius (0-100).
         feather: Edge softness (0-6). 2 is the balanced default.
         use_grabcut: Deprecated, ignored.
-        mode: ``BG_MODE_SMART`` or ``BG_MODE_PURE_WHITE``.
+        mode: ``BG_MODE_SMART``, ``BG_MODE_PURE_WHITE``, ``BG_MODE_AI`` or
+        ``BG_MODE_AUTO`` (AI for photos, Auto routes per image).
 
     Returns:
         Image.Image: RGBA image with a transparent background.
@@ -346,6 +490,7 @@ def remove_background(
     )
     lab = cv2.cvtColor(small_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
     distance = np.linalg.norm(lab - bg_lab, axis=2)
+    del lab
 
     radius = _estimate_background_radius(distance, tolerance, mode=effective_mode)
 
@@ -370,6 +515,66 @@ def remove_background(
     edge_width = max(1.0, base_edge * softness)
     ramp = np.clip((distance - radius) / edge_width, 0.0, 1.0)
     alpha_small = (ramp * ramp * (3.0 - 2.0 * ramp)).astype(np.float32)
+    alpha_dist = alpha_small
+
+    # Route selection: AI matting only for photographic subjects (explicit
+    # AI mode, or Auto's conservative photo heuristic). Anything AI-shaped
+    # that fails (missing model, degenerate matte) falls back below.
+    route = "deterministic"
+    structural_mask: Optional[np.ndarray] = None
+    structural_fill: Optional[np.ndarray] = None
+    if mode in (BG_MODE_AI, BG_MODE_AUTO):
+        use_ai = mode == BG_MODE_AI or _looks_like_photo(
+            small_rgb, distance, radius, edge_width
+        )
+        if mode == BG_MODE_AUTO:
+            logger.info(f"Auto route: photo={use_ai}")
+        if use_ai:
+            try:
+                candidate = ai_matting.predict_alpha(
+                    small_rgb, feather=int(clamped_feather)
+                )
+                # Safety net: a matte that misses most confident-subject
+                # pixels is hallucinating/empty for this image; fall back.
+                fg_core = distance >= radius + edge_width
+                if int(np.count_nonzero(fg_core)) >= 0.001 * distance.size:
+                    recall = float(np.mean(candidate[fg_core] > 0.5))
+                    if recall < 0.5:
+                        raise ValueError(
+                            f"AI matte misses confident subject (recall={recall:.2f})"
+                        )
+                alpha_small = candidate
+                route = "ai"
+            except Exception as exc:
+                logger.warning(f"AI matting unavailable ({exc}); using artwork engine")
+
+    if route != "ai":
+        structural = _structural_fg_mask(
+            small_rgb, distance, radius, edge_width, alpha_dist, ambiguous_background
+        )
+        if structural is not None:
+            structural_mask, structural_fill = structural
+            # Conservative overlay on the distance alpha: solidify only
+            # watershed-foreground interiors whose color is subject-like
+            # (past the bg radius, or in a classified fill component), and
+            # clear only watershed-background interiors in the uncertain
+            # band. Confident distance decisions are never overridden,
+            # which keeps gradient/photo backgrounds at baseline behavior.
+            fg_u8 = structural_mask.astype(np.uint8)
+            depth_in = cv2.distanceTransform(fg_u8, cv2.DIST_L2, 5)
+            solid = (
+                structural_mask
+                & (depth_in > 2.0)
+                & ((distance >= radius) | structural_fill)
+            )
+            alpha_small[solid] = 1.0
+            depth_out = cv2.distanceTransform(1 - fg_u8, cv2.DIST_L2, 5)
+            clear = (
+                (~structural_mask)
+                & (depth_out > 2.0)
+                & (distance < radius + edge_width)
+            )
+            alpha_small[clear] = 0.0
 
     shadow_small = np.zeros(small_rgb.shape[:2], dtype=bool)
     if effective_mode == BG_MODE_PURE_WHITE:
@@ -414,16 +619,64 @@ def remove_background(
         if np.any(shadow_small):
             alpha_small[shadow_small] *= SHADOW_ALPHA_KEEP
 
-    if ambiguous_background:
+    if ambiguous_background and route != "ai":
         background_seed = distance <= radius
         border_background = _border_connected_mask(background_seed)
         alpha_small[~border_background] = 1.0
 
-    alpha = (
-        cv2.resize(alpha_small, (width, height), interpolation=cv2.INTER_LINEAR)
-        if scale < 1.0
-        else alpha_small
-    )
+    if route == "ai":
+        alpha = (
+            cv2.resize(alpha_small, (width, height), interpolation=cv2.INTER_LINEAR)
+            if scale < 1.0
+            else alpha_small
+        )
+    elif structural_mask is not None:
+        # Start from the upsampled distance/structural alpha, then
+        # re-solidify subject interiors at full resolution so thin stems
+        # are not diluted by alpha interpolation from the capped size.
+        alpha = (
+            cv2.resize(alpha_small, (width, height), interpolation=cv2.INTER_LINEAR)
+            if scale < 1.0
+            else alpha_small.copy()
+        )
+        fg_full = (
+            cv2.resize(
+                structural_mask.astype(np.uint8),
+                (width, height),
+                interpolation=cv2.INTER_NEAREST,
+            ).astype(bool)
+            if scale < 1.0
+            else structural_mask
+        )
+        cond_small = (distance >= radius) | structural_fill
+        cond_full = (
+            cv2.resize(
+                cond_small.astype(np.uint8),
+                (width, height),
+                interpolation=cv2.INTER_NEAREST,
+            ).astype(bool)
+            if scale < 1.0
+            else cond_small
+        )
+        depth_full = cv2.distanceTransform(fg_full.astype(np.uint8), cv2.DIST_L2, 5)
+        alpha[fg_full & (depth_full > 1.0) & cond_full] = 1.0
+        if np.any(shadow_small):
+            shadow_full = (
+                cv2.resize(
+                    shadow_small.astype(np.uint8),
+                    (width, height),
+                    interpolation=cv2.INTER_NEAREST,
+                ).astype(bool)
+                if scale < 1.0
+                else shadow_small
+            )
+            alpha[shadow_full] *= SHADOW_ALPHA_KEEP
+    else:
+        alpha = (
+            cv2.resize(alpha_small, (width, height), interpolation=cv2.INTER_LINEAR)
+            if scale < 1.0
+            else alpha_small
+        )
     if existing_alpha is not None:
         alpha = np.minimum(alpha, existing_alpha.astype(np.float32) / 255.0)
     alpha_8 = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
@@ -467,7 +720,7 @@ def remove_background(
 
     result = Image.fromarray(np.dstack((output_rgb, alpha_8)), mode="RGBA")
     logger.info(
-        f"Background removed: {width}x{height}, mode={effective_mode}, "
+        f"Background removed: {width}x{height}, mode={mode}, route={route}, "
         f"color={bg_color}, radius={radius:.1f}, edge={edge_width:.1f}, "
         f"ambiguous_color={ambiguous_background}, "
         f"transparent_pixels={int(np.count_nonzero(alpha_8 == 0))}, "

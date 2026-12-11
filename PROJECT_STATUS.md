@@ -728,3 +728,42 @@ Model evaluation (scripts/eval_matting.py, target i5-3210M, fresh process):
 - Classical current: hearts IoU 0.9829, rose 0.9482, ~1 s/image. Kept.
 No model file is bundled; eval models stayed in the temp directory.
 Future ML integration would need a lighter model passing all gates.
+
+---
+
+## 26. Artwork Matting v2 + AI Subject Mode (Auto Router)
+
+Structural deterministic upgrade plus optional AI matting, routed per image
+(user direction: ship AI where it helps, e.g. photographic subjects, while
+protecting flat patterns/artwork where portrait priors hallucinate):
+
+- **Watershed assignment:** confident BG/FG seeds (tight border-connected
+  core / past-ramp core) claim the uncertain near-background band along real
+  image gradients. Conservative overlay only: solidifies watershed-FG
+  interiors with subject-like color (or classified fill components) and
+  clears watershed-BG uncertain interiors; confident distance decisions are
+  never overridden, preserving gradient/photo baseline behavior.
+- **Enclosed-component classification:** near-background components not
+  touching the border fill opaque when mean Lab distance >= max(3.0,
+  0.45*radius) (tinted petals, cream envelope, highlights) or pinhole-sized;
+  pure-background pockets (pattern gaps, wreath centers) stay transparent.
+- **Thin-detail:** structural mask is nearest-upsampled and interiors
+  re-solidified at full resolution instead of linear alpha upsampling.
+- Synthetic Pixelcut-reference cases (600x400, alpha sampled): cream
+  envelope interior 43 -> 255 (semi-transparent share 23% -> 0%), tinted
+  white-daisy petal interior 0 -> 255; wreath center, enclosed pattern gap,
+  orange highlight, thin stems and pale mint leaf unchanged/correct.
+- **AI Subject mode:** bundled MODNet (Xenova ONNX, Apache-2.0, 25.89 MB,
+  SHA-256 in models README), min-dimension-512 inference + guided-filter
+  refinement. Guards: degenerate-matte check and confident-subject recall
+  < 0.5 both fall back to the deterministic engine (measured: synthetic
+  gradient+blob recall 0.07 correctly falls back; red salient subject
+  routes AI, ~1.6 s/image on target hardware incl. warm session).
+- **Auto mode (new default):** photo heuristic (single dominant FG
+  component, <=10 significant components, bg coverage < 65%, gradient
+  coverage >= 10%) routes to AI; patterns, wreaths and flat art stay
+  deterministic. Note: the Sec. 25 both-references >= 0.98 gate is not met
+  by MODNet alone (hearts 0.0562); the router is what makes shipping it safe.
+- Tests: 8 new BG tests (25 in file; dialog mode expectations updated to
+  Auto default + 4 modes). Full suite: **100 passed**. EXE rebuilt via
+  build.py incl. bundled `modnet.onnx` and `--test` smoke.
