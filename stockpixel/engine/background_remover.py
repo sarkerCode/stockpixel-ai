@@ -58,6 +58,12 @@ BLACK_HOLE_FILL_SHARE = 0.80
 # background regions connected to the image border.
 AMBIGUOUS_BACKGROUND_COVERAGE_MAX = 0.50
 AMBIGUOUS_RADIUS_FACTOR = 0.65
+# Pure-white mode only: neutral-gray drop shadows around a colored subject sit
+# just outside the white radius. They are removed when border-connected to the
+# background through neutral shadow-colored pixels. Chromatic subjects (the
+# pure-white use case) are untouched; white-on-white artwork belongs in Smart.
+SHADOW_MAX_DISTANCE = 64.0  # OpenCV Lab units (L scaled 0-255)
+SHADOW_MAX_CHROMA = 12
 
 
 def detect_background_color(
@@ -335,6 +341,20 @@ def remove_background(
     edge_width = max(1.0, base_edge * softness)
     ramp = np.clip((distance - radius) / edge_width, 0.0, 1.0)
     alpha_small = (ramp * ramp * (3.0 - 2.0 * ramp)).astype(np.float32)
+
+    shadow_small = np.zeros(small_rgb.shape[:2], dtype=bool)
+    if effective_mode == BG_MODE_PURE_WHITE:
+        chroma = small_rgb.max(axis=2).astype(np.int16) - small_rgb.min(axis=2).astype(np.int16)
+        shadow_candidate = (
+            (chroma <= SHADOW_MAX_CHROMA)
+            & (distance > radius)
+            & (distance <= SHADOW_MAX_DISTANCE)
+        )
+        if np.any(shadow_candidate):
+            connected = _border_connected_mask((distance <= radius) | shadow_candidate)
+            shadow_small = shadow_candidate & connected
+            alpha_small[shadow_small] = 0.0
+
     if ambiguous_background:
         background_seed = distance <= radius
         border_background = _border_connected_mask(background_seed)
@@ -349,22 +369,53 @@ def remove_background(
         alpha = np.minimum(alpha, existing_alpha.astype(np.float32) / 255.0)
     alpha_8 = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
 
-    # Decontaminate only genuine edge pixels so white/cream halos disappear.
+    # Decontaminate genuine edge pixels: propagate the nearest fully-opaque
+    # subject color into the partial-alpha band so no white/cream halo remains
+    # on dark or colored backgrounds (done in segmentation space).
+    small_rgb_decontam = small_rgb.copy()
+    edge_small = (alpha_small > 0.05) & (alpha_small < 0.95)
+    seed_small = alpha_small >= 0.95
+    if np.any(edge_small) and np.any(seed_small):
+        seed_src = np.where(seed_small, 0, 255).astype(np.uint8)
+        _, labels = cv2.distanceTransformWithLabels(
+            seed_src, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL
+        )
+        _sh, _sw = seed_small.shape
+        seed_coords = np.argwhere(seed_small)
+        seed_flat = (seed_coords[:, 0] * _sw + seed_coords[:, 1]).astype(np.int64)
+        seed_rgb = small_rgb.reshape(-1, 3)[seed_flat]
+        nearest = seed_rgb[np.clip(labels.ravel() - 1, 0, len(seed_rgb) - 1)].reshape(
+            _sh, _sw, 3
+        )
+        small_rgb_decontam[edge_small] = nearest[edge_small]
+
     output_rgb = original_rgb.copy()
     edge = (alpha > 0.05) & (alpha < 0.95)
     if np.any(edge):
-        bg_array = np.array(bg_color, dtype=np.float32)
-        unmixed = (
-            original_rgb.astype(np.float32)
-            - (1.0 - alpha[..., np.newaxis]) * bg_array
-        ) / np.maximum(alpha[..., np.newaxis], 1e-3)
-        output_rgb[edge] = np.clip(unmixed[edge], 0, 255).astype(np.uint8)
+        decontam_full = (
+            cv2.resize(small_rgb_decontam, (width, height), interpolation=cv2.INTER_LINEAR)
+            if scale < 1.0
+            else small_rgb_decontam
+        )
+        output_rgb[edge] = decontam_full[edge]
+
+    if np.any(shadow_small):
+        shadow_full = (
+            cv2.resize(
+                shadow_small.astype(np.uint8), (width, height),
+                interpolation=cv2.INTER_NEAREST,
+            ).astype(bool)
+            if scale < 1.0
+            else shadow_small
+        )
+        output_rgb[shadow_full] = np.array(bg_color, dtype=np.uint8)
 
     result = Image.fromarray(np.dstack((output_rgb, alpha_8)), mode="RGBA")
     logger.info(
         f"Background removed: {width}x{height}, mode={effective_mode}, "
         f"color={bg_color}, radius={radius:.1f}, edge={edge_width:.1f}, "
         f"ambiguous_color={ambiguous_background}, "
-        f"transparent_pixels={int(np.count_nonzero(alpha_8 == 0))}"
+        f"transparent_pixels={int(np.count_nonzero(alpha_8 == 0))}, "
+        f"shadow_pixels={int(np.count_nonzero(shadow_small))}"
     )
     return result

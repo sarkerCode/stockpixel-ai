@@ -671,3 +671,21 @@ Completion notes (Steps 2-11):
   APP_VERSION 1.1.0, pytest slow markers (fast subset: 80 passed,
   11 deselected), unused imports cleaned.
 - Step 11: full suite 91 passed. EXE rebuilt and smoke-tested.
+
+---
+
+## 25. Background Shadow Removal and Edge Decontamination
+
+Measured against a Pixelcut reference (Paper-cut hearts falling, 2752x1536):
+
+- Pure White mode now removes border-connected neutral-gray drop shadows
+  (chroma <= 12, within 64 OpenCV Lab units of white): binary alpha IoU
+  improved 0.9418 -> 0.9686, false-opaque pixels 1.36% -> 0.71%, with
+  artwork loss unchanged (false transparent 0.001%). Smart mode is
+  deliberately unchanged (shadow_pixels=0) to protect white-on-white
+  artwork and prior Smart IoU regressions.
+- Partial-alpha edge pixels now take the nearest fully-opaque subject
+  color (distance-transform propagation in segmentation space) instead of
+  algebraic unmixing, reducing white halo on dark backgrounds.
+- Regression test: synthetic drop-shadow case (Pure White removes shadow,
+  Smart preserves it). Full suite: 92 tests passing. EXE rebuilt.

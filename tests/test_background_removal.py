@@ -276,3 +276,22 @@ def test_background_dialog_batches_only_selected_images(
     assert (out_dir / "a_nobg.png").exists()
     assert not (out_dir / "b_nobg.png").exists()
     assert "1 PNG" in dialog.lbl_status.text()
+
+def test_pure_white_mode_removes_drop_shadow():
+    """Pure-white mode removes neutral drop shadows; Smart keeps them."""
+    img = Image.new("RGB", (300, 200), "white")
+    draw = ImageDraw.Draw(img)
+    draw.ellipse([120, 70, 220, 150], fill=(205, 205, 205))  # offset shadow
+    draw.ellipse([100, 50, 200, 130], fill=(220, 60, 80))  # pink subject on top
+
+    pure = np.asarray(
+        remove_background(img, tolerance=32, feather=2, mode=BG_MODE_PURE_WHITE)
+    )
+    # Shadow-only crescent pixel (right of the subject, inside shadow ellipse)
+    assert pure[128, 195, 3] == 0
+    assert pure[90, 150, 3] == 255  # subject preserved
+
+    smart = np.asarray(
+        remove_background(img, tolerance=32, feather=2, mode=BG_MODE_SMART)
+    )
+    assert smart[128, 195, 3] > 150  # Smart mode leaves shadows untouched
