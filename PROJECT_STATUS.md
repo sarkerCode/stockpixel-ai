@@ -717,3 +717,14 @@ Tier-2 widening measured on both references: rose IoU 0.9454 -> 0.9534
 Remaining rose shadow core (dark, chroma > 64) is left untouched: widening
 further erodes petal edges. Classical ceiling for photo shadows; flat
 illustration remains at Pixelcut parity (0.98 IoU).
+Model evaluation (scripts/eval_matting.py, target i5-3210M, fresh process):
+- MODNet (Xenova ONNX, Apache-2.0, 25 MB): load 0.13 s, 1.4 s/image,
+  peak 486 MB. Rose IoU 0.9717 but hearts pattern catastrophic IoU 0.0562
+  (portrait prior hallucinates a person shape). REJECTED (gate: both >=0.98).
+- BiRefNet-lite fp16 (onnx-community, MIT, 115 MB): load 6.8 s,
+  86-99 s/image at 1024x1024, peak 5.1-6.3 GB (budget <2 GB). Rose IoU
+  0.9851 excellent, but hearts IoU 0.8837 with 2.2% artwork loss.
+  REJECTED (RAM/time/hearts gates).
+- Classical current: hearts IoU 0.9829, rose 0.9482, ~1 s/image. Kept.
+No model file is bundled; eval models stayed in the temp directory.
+Future ML integration would need a lighter model passing all gates.
