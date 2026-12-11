@@ -58,12 +58,16 @@ BLACK_HOLE_FILL_SHARE = 0.80
 # background regions connected to the image border.
 AMBIGUOUS_BACKGROUND_COVERAGE_MAX = 0.50
 AMBIGUOUS_RADIUS_FACTOR = 0.65
-# Pure-white mode only: neutral-gray drop shadows around a colored subject sit
-# just outside the white radius. They are removed when border-connected to the
-# background through neutral shadow-colored pixels. Chromatic subjects (the
-# pure-white use case) are untouched; white-on-white artwork belongs in Smart.
-SHADOW_MAX_DISTANCE = 64.0  # OpenCV Lab units (L scaled 0-255)
-SHADOW_MAX_CHROMA = 12
+# Pure-white mode only: drop shadows around a colored subject sit just outside
+# the white radius as a border-connected band of low-chroma pixels (warm gray
+# from bounce light, not pure neutral). The band is not deleted outright:
+# its alpha is scaled down so it reads as a soft shadow on light backgrounds
+# and nearly vanishes on dark ones, instead of a solid white halo. Chromatic
+# subjects (the pure-white use case) sit far above the chroma ceiling;
+# white-on-white artwork belongs in Smart mode.
+SHADOW_MAX_DISTANCE = 120.0  # OpenCV Lab units (L scaled 0-255)
+SHADOW_MAX_CHROMA = 32
+SHADOW_ALPHA_KEEP = 0.12
 
 
 def detect_background_color(
@@ -192,6 +196,23 @@ def _border_connected_mask(mask: np.ndarray) -> np.ndarray:
     border_ids = border_ids[border_ids != 0]
     lookup = np.zeros(count, dtype=bool)
     lookup[border_ids] = True
+    return lookup[labels]
+
+
+def _seed_connected_mask(mask: np.ndarray, seed: np.ndarray) -> np.ndarray:
+    """Components of ``mask`` that contain at least one seed pixel.
+
+    Unlike border connectivity, enclosed background pockets (e.g. the hole
+    inside a petal-photo frame) still qualify, so their surrounding shadow
+    band is treated the same as outer shadows.
+    """
+    count, labels = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)
+    if count <= 1:
+        return np.zeros(mask.shape, dtype=bool)
+    seed_ids = np.unique(labels[seed & mask])
+    seed_ids = seed_ids[seed_ids != 0]
+    lookup = np.zeros(count, dtype=bool)
+    lookup[seed_ids] = True
     return lookup[labels]
 
 
@@ -351,9 +372,11 @@ def remove_background(
             & (distance <= SHADOW_MAX_DISTANCE)
         )
         if np.any(shadow_candidate):
-            connected = _border_connected_mask((distance <= radius) | shadow_candidate)
+            connected = _seed_connected_mask(
+                (distance <= radius) | shadow_candidate, distance <= radius
+            )
             shadow_small = shadow_candidate & connected
-            alpha_small[shadow_small] = 0.0
+            alpha_small[shadow_small] *= SHADOW_ALPHA_KEEP
 
     if ambiguous_background:
         background_seed = distance <= radius
@@ -399,16 +422,8 @@ def remove_background(
         )
         output_rgb[edge] = decontam_full[edge]
 
-    if np.any(shadow_small):
-        shadow_full = (
-            cv2.resize(
-                shadow_small.astype(np.uint8), (width, height),
-                interpolation=cv2.INTER_NEAREST,
-            ).astype(bool)
-            if scale < 1.0
-            else shadow_small
-        )
-        output_rgb[shadow_full] = np.array(bg_color, dtype=np.uint8)
+    # Shadow pixels keep their original RGB: at ~12% alpha they composite as
+    # a soft shadow on light backgrounds and stay near-invisible on dark ones.
 
     result = Image.fromarray(np.dstack((output_rgb, alpha_8)), mode="RGBA")
     logger.info(

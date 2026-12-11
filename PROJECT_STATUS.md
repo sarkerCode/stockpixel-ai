@@ -689,3 +689,11 @@ Measured against a Pixelcut reference (Paper-cut hearts falling, 2752x1536):
   algebraic unmixing, reducing white halo on dark backgrounds.
 - Regression test: synthetic drop-shadow case (Pure White removes shadow,
   Smart preserves it). Full suite: 92 tests passing. EXE rebuilt.
+Amendment (rose petals frame, 1376x768, Pixelcut reference): the first
+shadow pass only caught border-connected shadows. Enclosed shadows inside
+the petal oval (warm mauve-gray, chroma median 22, Lab distance median 82)
+stayed as a white halo. Shadow detection now uses seed-connected components
+(any background region, even enclosed pockets), chroma <= 32 and distance
+<= 120, faded to 12% alpha instead of deleted. Rose IoU 0.8655 -> 0.9454
+(false opaque 4.53% -> 1.68%, artwork loss 0.000%); hearts regression
+image IoU 0.9686 -> 0.9829 (false transparent 0.027%).
